@@ -128,12 +128,14 @@ InboxConsumerRunner(
     process_timeout: float = DEFAULT_PROCESS_TIMEOUT_SECONDS,
     concurrency_limit: int | None = None,
     metrics: InboxMetrics | None = None,
+    on_invalid_message: Callable[[ConsumedMessage, Exception], Awaitable[None]] | None = None,
 )
 ```
 
 - `start()`, `stop()`
 - `run_forever()` — loops calling `process_one`; backs off exponentially (0.1 s to 5 s) after an error or a message it did not commit.
 - `process_one() -> InboxConsumeResult` (`message_id`, `event_id`, `committed`, `processed`, `duplicate`). A message it does not commit is rewound with `AckHandle.rewind()`, so the next call reads it again.
+- `on_invalid_message` — called with a message that can never be stored (it does not validate, or raises `StorageDataError`) and the error. The message is committed once the callback returns, and rewound if it raises. Without it the message is retried forever.
 
 Enums:
 
@@ -186,7 +188,7 @@ From `omni_box.core.services.results`, re-exported at the top level.
 
 All inherit from `OmniBoxError`.
 
-- Storage: `StorageError`, `StorageConnectionError`, `StorageTimeoutError`, `StorageTransactionError`, `StorageIntegrityError`.
+- Storage: `StorageError`, `StorageConnectionError`, `StorageTimeoutError`, `StorageTransactionError`, `StorageIntegrityError`, `StorageDataError` (a value the database cannot store).
 - Domain / locking: `EventNotLockedError`, `EventLockedByAnotherWorkerError`, `EventAlreadyLockedError`, `InvalidEventStateError`, `EventConcurrentUpdateError`.
 - Transient: `TransientError` — raised by a publisher or a handler to say the failure belongs to the environment and not to the event. The pipeline records it without spending an attempt and retries the row on the next cycle.
 - Misc: `UnsupportedCapabilityError`, `InboxPersistError`.

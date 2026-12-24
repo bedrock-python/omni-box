@@ -284,7 +284,7 @@ match or the `capabilities` flags.
 | Class | Constructor | Methods |
 |---|---|---|
 | `OutboxPublisher` | `(repo, broker, metrics=None, publish_timeout=30.0, concurrency_limit=None, retry_backoff_base_seconds=10.0, retry_backoff_cap_seconds=3600.0)` | `publish_batch(worker_id, batch_size, shutdown_requested_func=None, **fetch_filters) -> BatchProcessingResult` |
-| `InboxConsumerRunner` | `(consumer, transaction_provider, handler=None, *, worker_id, consumer_group, domain_service=None, ack_strategy=EXACTLY_ONCE_INBOX, commit_offset_policy=ON_PERSIST, exactly_once_commit_on_failed=False, process_timeout=30.0, concurrency_limit=None, metrics=None)` | `start()`, `stop()`, `run_forever()`, `process_one() -> InboxConsumeResult` |
+| `InboxConsumerRunner` | `(consumer, transaction_provider, handler=None, *, worker_id, consumer_group, domain_service=None, ack_strategy=EXACTLY_ONCE_INBOX, commit_offset_policy=ON_PERSIST, exactly_once_commit_on_failed=False, process_timeout=30.0, concurrency_limit=None, metrics=None, on_invalid_message=None)` | `start()`, `stop()`, `run_forever()`, `process_one() -> InboxConsumeResult` |
 | `OmniBoxMaintenanceService` | `(repo)` | `release_stale_locks(stale_timeout_seconds) -> int`, `cleanup_old_events(retention_days, batch_size=1000, max_iterations=10000) -> int` |
 | `EventBatchProcessor` | built by the factories or the builder | `process_batch(worker_id, batch_size, shutdown_requested_func=None, **fetch_filters)` |
 
@@ -312,6 +312,16 @@ is retried every 5 s until the handler is fixed or `exactly_once_commit_on_faile
 it through. If you drive `process_one()` from your own loop, back off after `committed=False`
 too. `AckHandle.rewind()` does nothing by default; a custom `EventConsumer` for a broker where
 a commit covers earlier messages must implement it.
+
+A message that can never be stored is the same on every retry: the event does not validate (an
+empty payload, an empty header value), or PostgreSQL refuses a value of it (`\u0000` in a string,
+raised as `StorageDataError`). Under every `ack_strategy` it holds its partition for good, because
+`process_one()` raises and rewinds it. Pass `on_invalid_message=async (message, error) -> None` to
+take such messages out: the callback keeps the message somewhere (a dead letter topic, a table of
+yours, in its own transaction), and once it returns the message is committed and
+`process_one()` returns `event_id=None, committed=True, processed=False`. If it raises, the message
+is rewound as before. A handler that fails never gets there. Neither does a record that cannot be
+decoded: that one raises out of `getone()` and is read past.
 
 ### Factories (`omni_box.application.factories`)
 
@@ -666,6 +676,7 @@ Everything derives from `OmniBoxError`.
 |---|---|
 | `StorageError` | any backend failure; the base of the storage family |
 | `StorageConnectionError` / `StorageTimeoutError` / `StorageTransactionError` / `StorageIntegrityError` | connection lost, statement or lock timeout, transaction aborted, constraint violated |
+| `StorageDataError` | `create()` got a value the database cannot store, a NUL character for example; a retry fails the same way |
 | `EventNotLockedError` | an operation needing a lock ran on an unlocked event |
 | `EventLockedByAnotherWorkerError` | the lock belongs to a different `worker_id` |
 | `EventAlreadyLockedError` | locking an event that is already locked |

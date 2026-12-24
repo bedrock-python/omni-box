@@ -119,6 +119,19 @@ A consecutive success resets the breaker.
 - **Symptom**: Kafka offsets do not advance on one partition, and the log repeats `Inbox message not committed; it will be redelivered after a backoff` for the same `message_id`.
   Likely cause: `EXACTLY_ONCE_INBOX` (or `AT_LEAST_ONCE` + `ON_SUCCESS`) and a handler that keeps failing on that message. The runner does not commit it, rewinds it and retries it every few seconds, up to 5 s apart, so the messages behind it on the partition wait. Fix the handler, or set `exactly_once_commit_on_failed=True` if a failed message may be acknowledged and dropped.
 
+- **Symptom**: the same, but the log repeats `InboxConsumerRunner.process_one failed; backing off` with a `ValidationError` or a `StorageDataError` for one `message_id`, under any `ack_strategy`.
+  Likely cause: the message can never be stored. Its payload is empty, a header value is empty, or a string in it holds `\u0000`, which PostgreSQL `jsonb` and `text` do not take. Fix the producer, and pass `on_invalid_message` to `InboxConsumerRunner` to put such messages aside and go on:
+
+  ```python
+  async def to_dead_letters(message: ConsumedMessage, error: Exception) -> None:
+      record = message.raw_message
+      await producer.send_and_wait("orders.dead", record.value, key=record.key, headers=record.headers)
+
+  runner = InboxConsumerRunner(..., on_invalid_message=to_dead_letters)
+  ```
+
+  The message is committed once the callback returns. If the callback raises, the message comes back. A handler that fails does not go this way.
+
 - **Symptom**: the handler's side effect is in the database but the inbox row is not — or the effect appears twice after a redelivery.
   Likely cause: the handler opened a session of its own. Write through `repo.session`, the transaction the inbox row is in; the two then commit together, or roll back together when the handler raises.
 

@@ -17,7 +17,7 @@ from omni_box.application.services.consume import (
     InboxConsumerRunner,
     InboxMessageProcessor,
 )
-from omni_box.core.exceptions import InboxPersistError
+from omni_box.core.exceptions import InboxPersistError, StorageError
 from omni_box.core.models.entities import InboxEvent
 from omni_box.core.models.enums import EventStatus
 from omni_box.core.protocols import (
@@ -1590,3 +1590,76 @@ def test__inbox_consume_result__frozen_dataclass__is_immutable() -> None:
     # Act / Assert
     with pytest.raises((AttributeError, dataclasses.FrozenInstanceError)):
         res.committed = False  # type: ignore[misc]
+
+
+# -------- on_invalid_message --------
+
+
+def _invalid_message_runner(
+    callback: Any, ack: _FakeAckHandle, repo: _FakeInboxRepo | None = None, **fields: Any
+) -> InboxConsumerRunner:
+    return InboxConsumerRunner(
+        consumer=_FakeConsumer([dataclasses.replace(_make_message(ack_handle=ack), **fields)]),
+        transaction_provider=_FakeTxProvider(repo or _FakeInboxRepo()),
+        worker_id="w",
+        consumer_group="g",
+        on_invalid_message=callback,
+    )
+
+
+async def test__inbox_consumer_runner__invalid_message_callback_raises__message_is_rewound() -> None:
+    # Arrange
+    ack = _FakeAckHandle()
+
+    async def callback(message: ConsumedMessage, error: Exception) -> None:
+        raise ConnectionError("dead letter topic is down")
+
+    # Act / Assert
+    with pytest.raises(ConnectionError):
+        await _invalid_message_runner(callback, ack, payload={}).process_one()
+    assert (ack.commit_count, ack.rewind_count) == (0, 1)
+
+
+async def test__inbox_consumer_runner__storage_is_down__invalid_message_callback_is_not_called() -> None:
+    # Arrange
+    ack = _FakeAckHandle()
+    called: list[Exception] = []
+
+    async def callback(message: ConsumedMessage, error: Exception) -> None:
+        called.append(error)
+
+    runner = _invalid_message_runner(callback, ack, repo=_FakeInboxRepo(create_raises=StorageError("connection lost")))
+
+    # Act / Assert
+    with pytest.raises(InboxPersistError):
+        await runner.process_one()
+    assert called == []
+    assert (ack.commit_count, ack.rewind_count) == (0, 1)
+
+
+async def test__inbox_consumer_runner__handler_raises_value_error__invalid_message_callback_is_not_called() -> None:
+    # Arrange
+    called: list[Exception] = []
+
+    async def callback(message: ConsumedMessage, error: Exception) -> None:
+        called.append(error)
+
+    async def handler(event: InboxEvent, repo: InboxEventRepository) -> None:
+        raise ValueError("not this one")
+
+    ack = _FakeAckHandle()
+    runner = InboxConsumerRunner(
+        consumer=_FakeConsumer([_make_message(ack_handle=ack)]),
+        transaction_provider=_FakeTxProvider(_FakeInboxRepo()),
+        handler=handler,
+        worker_id="w",
+        consumer_group="g",
+        on_invalid_message=callback,
+    )
+
+    # Act
+    result = await runner.process_one()
+
+    # Assert
+    assert result.committed is False
+    assert called == []

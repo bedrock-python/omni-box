@@ -37,6 +37,7 @@ Key parameters:
 - `ack_strategy` — `AT_MOST_ONCE`, `AT_LEAST_ONCE`, `EXACTLY_ONCE_INBOX`.
 - `commit_offset_policy` — `ON_PERSIST` (default) or `ON_SUCCESS`. Only used by `AT_LEAST_ONCE`.
 - `exactly_once_commit_on_failed` — when `True`, also commit on handler failure under `EXACTLY_ONCE_INBOX` (typically combined with DLQ).
+- `on_invalid_message` — async callback for a message the inbox can never store. It is committed after the callback; without one it blocks its partition (see [Troubleshooting](../troubleshooting.md#5-inbox-commit-anomalies)).
 - `process_timeout` — per-message handler timeout.
 - `concurrency_limit` — outer semaphore around `process_one`.
 
