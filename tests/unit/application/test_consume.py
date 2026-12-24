@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -709,6 +710,79 @@ async def test__inbox_consumer_runner__run_forever_process_one_raises__rewinds_a
     assert ack.commit_count == 1
     assert sleeps == [0.1]
     assert [e.message_id for e in repo.created] == ["m1"]
+
+
+class _FailingRollbackTxProvider(InboxTransactionProviderProtocol):
+    """The connection is gone, so rolling back raises over whatever ended the transaction."""
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[_FakeInboxRepo]:
+        try:
+            yield _FakeInboxRepo()
+        except BaseException:
+            raise ConnectionError("connection was closed in the middle of operation") from None
+
+
+@pytest.mark.parametrize("policy", list(CommitOffsetPolicy))
+async def test__inbox_consumer_runner__cancelled_while_rollback_fails__run_forever_stops(
+    policy: CommitOffsetPolicy,
+) -> None:
+    # Arrange
+    handling = asyncio.Event()
+
+    async def handler(event: InboxEvent, repo: InboxEventRepository) -> None:
+        handling.set()
+        await asyncio.sleep(60)
+
+    runner = InboxConsumerRunner(
+        consumer=_FakeConsumer([_make_message(message_id="m-1")]),
+        transaction_provider=_FailingRollbackTxProvider(),
+        handler=handler,
+        worker_id="w",
+        consumer_group="g",
+        ack_strategy=AckStrategy.AT_LEAST_ONCE,
+        commit_offset_policy=policy,
+    )
+    await runner.start()
+    task = asyncio.create_task(runner.run_forever())
+    await handling.wait()
+
+    # Act
+    task.cancel()
+    done, _ = await asyncio.wait([task], timeout=0.05)
+
+    # Assert
+    if not done:
+        task.cancel()
+        await asyncio.wait([task])
+    assert done, "run_forever went on after its task was cancelled"
+    assert task.cancelled()
+
+
+async def test__inbox_consumer_runner__handler_catches_its_own_timeout__run_forever_goes_on() -> None:
+    # Arrange: asyncio.timeout cancels the task and takes the request back
+    async def handler(event: InboxEvent, repo: InboxEventRepository) -> None:
+        with suppress(TimeoutError):
+            async with asyncio.timeout(0):
+                await asyncio.sleep(60)
+        if event.message_id == "m-1":
+            await runner.stop()
+
+    consumer = _FakeConsumer([_make_message(message_id=f"m-{n}") for n in range(2)])
+    runner = InboxConsumerRunner(
+        consumer=consumer,
+        transaction_provider=_FakeTxProvider(_FakeInboxRepo()),
+        handler=handler,
+        worker_id="w",
+        consumer_group="g",
+    )
+    await runner.start()
+
+    # Act
+    await runner.run_forever()
+
+    # Assert
+    assert consumer._messages == []
 
 
 @pytest.mark.parametrize(
