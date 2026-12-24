@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.0](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.3.2...omni-box-v0.4.0) (2026-12-24)
+
+
+### Features
+
+* **inbox:** add on_invalid_message for messages that can never be stored ([#98](https://github.com/bedrock-python/omni-box/issues/98)) ([5f35f61](https://github.com/bedrock-python/omni-box/commit/5f35f61bc2022219b005ff4410d9eaf7bba6b0c8))
+
+
+### Bug Fixes
+
+* **deps:** replace orjson with the patched fork meteorjson ([#92](https://github.com/bedrock-python/omni-box/issues/92)) ([a045abe](https://github.com/bedrock-python/omni-box/commit/a045abed1a873966c42ec0ec67db7494c88a7e5b))
+* **inbox:** do not acknowledge a message whose transaction failed to commit ([#95](https://github.com/bedrock-python/omni-box/issues/95)) ([6b65899](https://github.com/bedrock-python/omni-box/commit/6b658996169a2b55a7c8e4ccb11b3842cb3a14a4))
+* **inbox:** run each batch handler in a savepoint so one failure does not undo the batch ([#96](https://github.com/bedrock-python/omni-box/issues/96)) ([2eb6c57](https://github.com/bedrock-python/omni-box/commit/2eb6c57d6acd6fcfc6a2f24d14b5cfb8f14e2a48))
+* **inbox:** stop run_forever when the rollback hides the cancellation ([#102](https://github.com/bedrock-python/omni-box/issues/102)) ([49755cf](https://github.com/bedrock-python/omni-box/commit/49755cffe9f0b07a53bf9c9262d937e770d23448))
+* **kafka:** commit only up to the oldest record still in flight ([#99](https://github.com/bedrock-python/omni-box/issues/99)) ([f86336f](https://github.com/bedrock-python/omni-box/commit/f86336fdf58ceb50321a1fea354dfe18cb7342d5))
+* **pipeline:** complete the row of an event the handler skipped ([#103](https://github.com/bedrock-python/omni-box/issues/103)) ([1eaa5ab](https://github.com/bedrock-python/omni-box/commit/1eaa5ab6536bb6e281e369e850fbc95ed8406e6e))
+* **pipeline:** keep an open circuit breaker open until its recovery timeout ([#97](https://github.com/bedrock-python/omni-box/issues/97)) ([b7e18db](https://github.com/bedrock-python/omni-box/commit/b7e18db2cb83beb97ec1118dbcdd4a09f7942d9a))
+* **postgres:** deduplicate inbox bulk_create by message ([#100](https://github.com/bedrock-python/omni-box/issues/100)) ([f34b25b](https://github.com/bedrock-python/omni-box/commit/f34b25b23355062877b2cb4a5b4e14d5f59a27ce))
+* **postgres:** stop re-checking creation limits on rows read back from the table ([#94](https://github.com/bedrock-python/omni-box/issues/94)) ([7395e81](https://github.com/bedrock-python/omni-box/commit/7395e81e7507ae09b8688b16b0e8a69392088a00))
+* **postgres:** store an error message that holds a NUL character ([#101](https://github.com/bedrock-python/omni-box/issues/101)) ([9c0e862](https://github.com/bedrock-python/omni-box/commit/9c0e8627d0cbe92f0ee0b5cbbd69fdbae3ec125f))
+
 ## [0.3.2](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.3.1...omni-box-v0.3.2) (2026-11-12)
 
 
