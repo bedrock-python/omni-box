@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -21,7 +24,7 @@ from omni_box import (
 )
 from omni_box.core.models.entities import OutboxEvent
 from omni_box.core.models.enums import EventStatus
-from omni_box.core.protocols import ConsumedMessage, NullAckHandle
+from omni_box.core.protocols import AckHandle, ConsumedMessage, NullAckHandle
 from omni_box.core.protocols.transaction import InboxTransactionProviderProtocol
 from omni_box.infra.storage.postgres import PostgresInboxRepository, PostgresOutboxRepository
 from tests.models import ConcreteInboxEvent, ConcreteOutboxEvent
@@ -398,3 +401,79 @@ async def test__inbox_runner__handler_returns_skipped__completes_the_row_and_the
     assert inbox_after_first.locked_by is None
     assert (redelivery.duplicate, redelivery.committed) == (True, True)
     assert len(calls) == 1
+
+
+class _ConnectionLostBeforeCommit(SessionPerTransactionProvider):
+    """Has the server end the first transaction's connection between its last statement and COMMIT."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        super().__init__(session_factory)
+        self.opened = 0
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[InboxEventRepository]:
+        self.opened += 1
+        async with super().transaction() as repo:
+            yield repo
+            if self.opened == 1:
+                assert isinstance(repo, PostgresInboxRepository)
+                pid = (await repo.session.execute(select(func.pg_backend_pid()))).scalar_one()
+                async with self._session_factory() as other:
+                    await other.execute(select(func.pg_terminate_backend(pid)))
+                await asyncio.sleep(0.2)
+
+
+class _AckCounter(AckHandle):
+    def __init__(self) -> None:
+        self.commits = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+
+async def _complete(event: InboxEvent, repo: InboxEventRepository) -> None:
+    return None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler", "options"),
+    [
+        (None, {"ack_strategy": AckStrategy.AT_LEAST_ONCE}),
+        (_complete, {"ack_strategy": AckStrategy.AT_LEAST_ONCE}),
+        (_complete, {"exactly_once_commit_on_failed": True}),
+    ],
+    ids=["at-least-once-landing", "at-least-once-handler", "exactly-once-commit-on-failed"],
+)
+async def test__inbox_runner__connection_lost_before_commit__message_not_acknowledged_until_persisted(
+    db_engine: AsyncEngine, handler: Any, options: dict[str, Any]
+) -> None:
+    # Arrange
+    session_factory = async_sessionmaker(db_engine, expire_on_commit=False, class_=AsyncSession)
+    ack = _AckCounter()
+    message = replace(_make_message(), ack_handle=ack)
+    runner = InboxConsumerRunner(
+        consumer=OneMessageConsumer(message),
+        transaction_provider=_ConnectionLostBeforeCommit(session_factory),
+        handler=handler,
+        worker_id="inbox-1",
+        consumer_group="billing",
+        **options,
+    )
+
+    async def stored_rows() -> int:
+        async with session_factory() as session:
+            return (await session.execute(select(func.count()).select_from(ConcreteInboxEvent))).scalar_one()
+
+    # Act / Assert: the row is not there, so the message may not be acknowledged
+    first = await runner.process_one()
+    assert await stored_rows() == 0
+    assert first.committed is False
+    assert ack.commits == 0
+
+    # Act / Assert: the redelivery persists it, and only then is it acknowledged
+    second = await runner.process_one()
+    assert await stored_rows() == 1
+    assert second.committed is True
+    assert ack.commits == 1

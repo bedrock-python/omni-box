@@ -123,7 +123,7 @@ A consecutive success resets the breaker.
   Likely cause: the handler opened a session of its own. Write through `repo.session`, the transaction the inbox row is in; the two then commit together, or roll back together when the handler raises.
 
 - **`InboxPersistError` thrown by `process_one`**.
-  Indicates the per-message transaction was rolled back (DB outage, integrity violation, lock conflict). The offset is intentionally not committed, and the message is rewound, so the next `process_one()` reads it again; `run_forever()` backs off before it does. Check the cause via `error.cause`.
+  Indicates the per-message transaction was rolled back (DB outage, integrity violation, lock conflict). The offset is intentionally not committed, and the message is rewound, so the next `process_one()` reads it again; `run_forever()` backs off before it does. Check the cause via `error.cause`. When the row was inserted and the transaction failed after that, at `COMMIT` for example, `process_one` returns `committed=False` instead of raising; the message is not acknowledged under `AT_LEAST_ONCE` or `EXACTLY_ONCE_INBOX` and comes back the same way.
 
 ## 6. Performance tuning
 

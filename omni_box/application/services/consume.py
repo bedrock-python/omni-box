@@ -151,10 +151,12 @@ class InboxMessageProcessor:
                                 timeout=self._process_timeout,
                             )
                             handler_result = coerce_handler_outcome(raw)
-                            await self._settle(repo, stored, handler_result, started_at)
+                            if handler_result.processed and not handler_result.success:
+                                raise _HandlerRetryRequestedError(handler_result)  # noqa: TRY301
                         except Exception as exc:
                             handler_error = exc
                             raise
+                        await self._complete(repo, stored, handler_result, started_at)
         except Exception as e:
             # Distinguish handler failures (already captured above) from
             # transactional/storage failures so the caller can choose how to
@@ -166,6 +168,10 @@ class InboxMessageProcessor:
                     event_id=str(event.id),
                     message_id=event.message_id,
                 )
+                if stored is not None:
+                    # The insert went through and the transaction did not (a failed COMMIT, a
+                    # lost connection): ``stored`` is not in the table, whatever it says.
+                    e = InboxPersistError(message_id=event.message_id, cause=e)
             elif isinstance(e, _HandlerRetryRequestedError):
                 logger.warning(
                     "Inbox handler requested a retry; transaction rolled back",
@@ -183,16 +189,14 @@ class InboxMessageProcessor:
 
         return stored, handler_result, handler_error, started_at
 
-    async def _settle(
+    async def _complete(
         self, repo: InboxEventRepository, stored: InboxEvent, result: EventHandlerResult, started_at: float
     ) -> None:
-        """Complete the row on a success or a skip; on a returned failure, roll the transaction back.
+        """Complete the row on a success or a skip.
 
         A skip is a decision about the message, so it finishes the row too: a
         redelivery is then a duplicate rather than a row left locked.
         """
-        if result.processed and not result.success:
-            raise _HandlerRetryRequestedError(result)
         await repo.mark_completed(stored.id, self._worker_id)
         logger.info(
             "Inbox event processed successfully" if result.processed else "Inbox event skipped by its handler",
@@ -395,6 +399,16 @@ class InboxConsumerRunner:
         logger.error(
             "Inbox message handler failed", event_id=str(stored.id), message_id=message.message_id, error=str(error)
         )
+
+        if isinstance(error, InboxPersistError):
+            # Not the handler's failure: nothing was persisted, so no policy may acknowledge the message.
+            return InboxConsumeResult(
+                message_id=message.message_id,
+                event_id=stored.id,
+                committed=committed,
+                processed=False,
+                duplicate=False,
+            )
 
         if (
             self._ack_strategy == AckStrategy.AT_LEAST_ONCE

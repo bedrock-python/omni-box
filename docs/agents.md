@@ -298,7 +298,7 @@ Commit semantics, exactly as the runner implements them:
 | `ack_strategy` | The offset is committed |
 |---|---|
 | `AT_MOST_ONCE` | before the transaction is even attempted |
-| `AT_LEAST_ONCE` + `ON_PERSIST` | after the transaction, success or failure |
+| `AT_LEAST_ONCE` + `ON_PERSIST` | after the transaction, whether the handler succeeded or failed; not when the transaction itself failed (a lost connection, a failed `COMMIT`), because nothing was persisted |
 | `AT_LEAST_ONCE` + `ON_SUCCESS` | when the handler succeeded or skipped, or the row was already `completed`; not when it raised or returned a failure |
 | `EXACTLY_ONCE_INBOX` | when there is no handler, when the handler succeeded, when it skipped, or when the row was already `completed` — and on a handler exception or a returned failure only if `exactly_once_commit_on_failed=True`. Not when another worker held the row's lock: the handler did not run, so the message is left for redelivery |
 
