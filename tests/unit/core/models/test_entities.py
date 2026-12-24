@@ -366,6 +366,16 @@ def test__truncate_error__strips_whitespace_before_check() -> None:
     assert result == "hi"
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [("bad byte \x00 here", "bad byte \ufffd here"), ("no such file: \udcff.csv", "no such file: ?.csv")],
+    ids=["nul", "lone-surrogate"],
+)
+def test__truncate_error__character_postgres_cannot_store__is_replaced(error: str, expected: str) -> None:
+    # Act / Assert
+    assert BaseEvent.truncate_error(error, 100, "...") == expected
+
+
 def test__truncate_error__empty_or_whitespace__raises_value_error() -> None:
     # Act / Assert
     with pytest.raises(ValueError, match="Error message cannot be empty"):
