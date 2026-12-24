@@ -28,8 +28,8 @@ class BulkCommitStrategy[T: BaseEvent]:
         """Apply results using bulk database operations."""
         repo = cast(SupportsBulkOperations[T], context.repo)
         try:
-            if context.completed_ids:
-                await repo.bulk_mark_completed(context.completed_ids, context.worker_id)
+            if to_complete := context.ids_to_complete:
+                await repo.bulk_mark_completed(to_complete, context.worker_id)
 
             if context.failed_counted:
                 await repo.bulk_mark_failed(context.failed_counted, context.worker_id, count_as_attempt=True)
@@ -41,7 +41,7 @@ class BulkCommitStrategy[T: BaseEvent]:
                 "Bulk commit failed",
                 worker_id=context.worker_id,
                 error=str(e),
-                num_completed=len(context.completed_ids),
+                num_completed=len(context.ids_to_complete),
                 num_failed_counted=len(context.failed_counted),
                 num_failed_noncounted=len(context.failed_noncounted),
             )
@@ -57,7 +57,7 @@ class SingleCommitStrategy[T: BaseEvent]:
         """Apply results individually for each event."""
         repo = context.repo
         try:
-            for event_id in context.completed_ids:
+            for event_id in context.ids_to_complete:
                 await repo.mark_completed(event_id, context.worker_id)
 
             for failure in context.failed_counted:

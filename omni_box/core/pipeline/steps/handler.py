@@ -81,7 +81,10 @@ class HandlerExecutionStep[T: BaseEvent](BaseProcessingStep[T]):
 
             if not outcome.processed:
                 context.mark_skipped(
-                    event.id, reason=outcome.error_message or "Explicitly skipped", status=outcome.status
+                    event.id,
+                    reason=outcome.error_message or "Explicitly skipped",
+                    status=outcome.status,
+                    complete_row=True,
                 )
             elif outcome.success:
                 context.mark_completed(event.id, status=outcome.status)

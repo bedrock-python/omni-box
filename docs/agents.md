@@ -353,7 +353,7 @@ event, `StepResult.stop()` ends the whole batch.
 |---|---|
 | `HandlerExecutionStep(handler, timeout=30.0, *, retry_backoff_base_seconds=10.0, retry_backoff_cap_seconds=3600.0)` | awaits the handler, turns the outcome into `mark_completed` / `mark_failed` / `mark_skipped` on the context. Every processor needs one. A `TransientError` out of the handler is recorded without spending an attempt; a timeout counts. A counted failure with no `next_retry_at` of its own is rescheduled after the backoff of rule 9. With a repository that implements `SupportsSavepoints` (the PostgreSQL ones do) each handler runs in a savepoint: a failure, raised or returned, undoes that handler's writes and leaves the rest of the batch intact. Keep `statement_timeout` below `timeout`: a handler cancelled in the middle of a statement loses the connection, and the whole batch with it |
 | `PublisherExecutionStep(publish, timeout=30.0)` | the outbox's handler step, installed by `create_outbox_processor`. A `TransientError` **or a timeout** is recorded without spending an attempt, and it ends this cycle's publishing: the rest of the batch is recorded the same way, unpublished and unrescheduled, so one dead broker costs one probe per cycle |
-| `SiblingDeduplicationStep(enabled=True)` | skips the event when a *completed* row shares its `(message_id, consumer_group)`. Inbox only |
+| `SiblingDeduplicationStep(enabled=True)` | skips the event, and completes its row, when a *completed* row shares its `(message_id, consumer_group)`. Inbox only |
 | `MetricsStep(metrics)` | emits counters and durations at `on_batch_end` |
 | `OpenTelemetryStep(service_name="omni-box")` | one span per event; needs the `opentelemetry` extra, silently inert without it |
 | `CircuitBreakerStep(failure_threshold=5, recovery_timeout_seconds=60)` | stops the batch after N consecutive failures, and every batch after it until the recovery timeout has passed. The events it held back come back in `remaining_event_ids`, unlocked. In-process state, kept in the step object |
@@ -372,13 +372,12 @@ constructors are re-exported at the top level:
 | Call | Effect on the row |
 |---|---|
 | `handler_completed(status=COMPLETED)` | `completed` |
-| `handler_skipped(status=SKIPPED)` | skipped — not completed, not failed, `attempts_made` untouched |
+| `handler_skipped(status=SKIPPED)` | `completed`: the handler decided not to act on the event, and that finishes it. `attempts_made` untouched, counted as a duplicate in the metrics |
 | `handler_retry(message, *, count_as_attempt=True, next_retry_at=None, status=RETRY)` | failure; `attempts_made + 1` unless you say otherwise |
 
 That table is the batch processors. A handler passed to `InboxConsumerRunner` has no
-attempt budget (rule 5), so there `handler_completed()` and `None` complete the row,
-`handler_skipped()` completes it as well (the message was handled by deciding not to act on
-it, and a redelivery is a duplicate), and `handler_retry(...)` — or any `EventHandlerResult`
+attempt budget (rule 5), so there `handler_completed()`, `None` and `handler_skipped()`
+complete the row too (a redelivery is then a duplicate), and `handler_retry(...)` — or any `EventHandlerResult`
 with `success=False, processed=True` — is handled exactly like a raise: the handler's writes
 and the inbox row roll back together and the commit follows the handler-exception rule of
 the `ack_strategy`. `count_as_attempt` and `next_retry_at` have no effect there.

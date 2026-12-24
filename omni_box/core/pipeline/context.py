@@ -41,6 +41,8 @@ class ProcessingContext[T: BaseEvent]:
     """Events left without an outcome because a step stopped the batch; their locks are released."""
     statuses: dict[UUID, str] = field(default_factory=dict)
     """Semantic status of event processing result (e.g. 'completed', 'stale', 'failed')."""
+    completed_skips: set[UUID] = field(default_factory=set)
+    """The part of ``skipped_ids`` that needs no more work: the commit completes their rows."""
 
     # Additional data for steps
     extra: dict[str, object] = field(default_factory=dict)
@@ -68,12 +70,26 @@ class ProcessingContext[T: BaseEvent]:
         if status:
             self.statuses[event_id] = status
 
-    def mark_skipped(self, event_id: UUID, reason: str, status: str | None = None) -> None:
-        """Mark an event as skipped by a processing step."""
+    def mark_skipped(
+        self, event_id: UUID, reason: str, status: str | None = None, *, complete_row: bool = False
+    ) -> None:
+        """Mark an event as skipped by a processing step.
+
+        With ``complete_row`` the skip is final and the row is completed. Without
+        it the row stays ``pending``, and locked until its lease runs out, and
+        then it is fetched again.
+        """
         self.skipped_ids.add(event_id)
+        if complete_row:
+            self.completed_skips.add(event_id)
         if status:
             self.statuses[event_id] = status
         logger.info("Event skipped", event_id=str(event_id), reason=reason)
+
+    @property
+    def ids_to_complete(self) -> list[UUID]:
+        """Events whose rows the commit completes: the successes, then the final skips."""
+        return [*self.completed_ids, *self.completed_skips]
 
     @property
     def failed_ids(self) -> set[UUID]:

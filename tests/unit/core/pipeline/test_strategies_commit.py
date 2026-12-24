@@ -199,3 +199,39 @@ async def test__single_commit__mark_failed_raises__returns_false() -> None:
 
     # Assert
     assert ok is False
+
+
+# ---- skipped events ------------------------------------------------------
+
+
+def _ctx_with_both_skips(repo: Any) -> tuple[ProcessingContext[OutboxEvent], UUID]:
+    """A context with one final skip, whose id is returned, and one that leaves its row alone."""
+    ctx = _ctx(repo)
+    done = uuid4()
+    ctx.mark_skipped(done, "handler skipped it", complete_row=True)
+    ctx.mark_skipped(uuid4(), "not now")
+    return ctx, done
+
+
+async def test__bulk_commit__skipped_events__completes_only_the_final_skip() -> None:
+    # Arrange
+    repo = _BulkRepoFake()
+    ctx, done = _ctx_with_both_skips(repo)
+
+    # Act
+    await BulkCommitStrategy[OutboxEvent]().commit(ctx)
+
+    # Assert
+    assert repo.completed_calls == [([done], "w1")]
+
+
+async def test__single_commit__skipped_events__completes_only_the_final_skip() -> None:
+    # Arrange
+    repo = _SingleRepoFake()
+    ctx, done = _ctx_with_both_skips(repo)
+
+    # Act
+    await SingleCommitStrategy[OutboxEvent]().commit(ctx)
+
+    # Assert
+    assert repo.completed_calls == [(done, "w1")]

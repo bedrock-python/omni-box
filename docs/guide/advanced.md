@@ -22,7 +22,7 @@ Implement `omni_box.core.pipeline.strategies.fetch.FetchStrategy[T]`. The strate
 
 ## Custom `CommitStrategy`
 
-Implement `omni_box.core.pipeline.strategies.commit.CommitStrategy[T]`. It receives the final `ProcessingContext` and is responsible for persisting completion / failure / skipped transitions.
+Implement `omni_box.core.pipeline.strategies.commit.CommitStrategy[T]`. It receives the final `ProcessingContext` and is responsible for persisting completion and failures. Complete the rows in `context.ids_to_complete`: that is `completed_ids` plus the events skipped for good (`handler_skipped()`, a completed sibling). A custom step that calls `context.mark_skipped(...)` decides which kind of skip it is: with `complete_row=True` the row is completed, without it the row stays `pending` and is fetched again when its lease runs out.
 
 ## Partitioned tables
 
