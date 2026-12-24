@@ -233,7 +233,12 @@ class BaseEvent(BaseModel):
 
     @staticmethod
     def truncate_error(error: str, max_bytes: int, suffix: str) -> str:
-        """Truncate error message to database limit (in bytes)."""
+        """Fit an error message into the ``last_error`` column.
+
+        Cut to ``max_bytes`` of UTF-8. PostgreSQL text holds neither a NUL
+        character nor a lone surrogate, and the message quotes whatever the
+        handler choked on, so both are replaced rather than failing the update.
+        """
         if max_bytes < 1:
             raise ValueError(f"max_bytes must be >= 1, got {max_bytes}")
 
@@ -241,9 +246,9 @@ class BaseEvent(BaseModel):
         if not stripped:
             raise ValueError("Error message cannot be empty or whitespace")
 
-        encoded = stripped.encode("utf-8")
+        encoded = stripped.replace("\x00", "\ufffd").encode("utf-8", errors="replace")
         if len(encoded) <= max_bytes:
-            return stripped
+            return encoded.decode("utf-8")
 
         suffix_encoded = suffix.encode("utf-8")
         if len(suffix_encoded) >= max_bytes:

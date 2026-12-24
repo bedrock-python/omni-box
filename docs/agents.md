@@ -211,7 +211,7 @@ new object.
 | `headers` | `dict[str, str] | None` | `None`; ≤100 entries, key ≤64, value ≤512 |
 | `status` | `EventStatus` | `PENDING` |
 | `attempts_made` / `max_attempts` | `int` | `0` / `6` |
-| `last_error` | `str | None` | `None`, truncated to 2000 bytes |
+| `last_error` | `str | None` | `None`, truncated to 2000 bytes; a NUL character or a lone surrogate is replaced, PostgreSQL stores neither |
 | `created_at` / `scheduled_at` | aware `datetime`, normalised to UTC | now |
 | `completed_at` / `locked_at` / `locked_by` | | `None` |
 | `trace_id` `correlation_id` `causation_id` | `str | None`, ≤64 | `None` |
