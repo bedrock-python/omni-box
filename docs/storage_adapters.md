@@ -60,6 +60,7 @@ Live in `omni_box.core.protocols.features`. Implement only what your storage can
 - **`SupportsBulkOperations[T]`** — `bulk_create`, `bulk_mark_completed`, `bulk_mark_failed`, `bulk_release_locks`. Enables `BulkCommitStrategy` (auto-picked by the builder).
 - **`SupportsDistributedLocking[T]`** — `fetch_and_lock_pending`, `refresh_lock`, `release_lock`, `force_unlock`. Enables `DistributedLockingFetchStrategy` (e.g. `SELECT ... FOR UPDATE SKIP LOCKED`).
 - **`SupportsRetentionPolicies`** — `delete_old_completed`, `release_stale_locks`. Required by `OmniBoxMaintenanceService`.
+- **`SupportsSavepoints`**: `savepoint()`, an async context manager that undoes the block's writes when it raises. `HandlerExecutionStep` runs each handler of a batch in one; without it a failed handler's writes commit with the batch.
 
 Either implement the protocol structurally, *or* return a `RepositoryCapabilities` value from the `capabilities` property — the builder checks both. The structural check uses `runtime_checkable`, so a concrete class is detected automatically as long as method signatures match.
 

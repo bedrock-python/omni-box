@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timedelta
 from typing import Any, Unpack
 from uuid import UUID
@@ -37,6 +38,7 @@ from omni_box.core.protocols import (
     SupportsBulkOperations,
     SupportsDistributedLocking,
     SupportsRetentionPolicies,
+    SupportsSavepoints,
 )
 
 from ..constants import MAX_BATCH_SIZE, REPO_BATCH_SIZE
@@ -64,6 +66,7 @@ class PostgresEventRepository[T: BaseEvent, M: EventMixin](
     SupportsBulkOperations[T],
     SupportsDistributedLocking[T],
     SupportsRetentionPolicies,
+    SupportsSavepoints,
 ):
     """Generic PostgreSQL implementation of EventRepository."""
 
@@ -127,6 +130,10 @@ class PostgresEventRepository[T: BaseEvent, M: EventMixin](
         they commit and roll back with the inbox row.
         """
         return self._session
+
+    def savepoint(self) -> AbstractAsyncContextManager[Any]:
+        """A ``SAVEPOINT`` in the session's transaction, rolled back when the block raises."""
+        return self._session.begin_nested()
 
     async def create(self, event: T) -> T:
         try:

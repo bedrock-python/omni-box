@@ -42,7 +42,7 @@ Operational helpers. Requires a repository that implements `SupportsRetentionPol
 From `omni_box.core.protocols`.
 
 - **Repositories**: `EventRepository[T]`, `OutboxEventRepository`, `InboxEventRepository`, `FetchFilters`, `RepositoryCapabilities`.
-- **Capabilities**: `SupportsBulkOperations[T]`, `SupportsDistributedLocking[T]`, `SupportsRetentionPolicies`.
+- **Capabilities**: `SupportsBulkOperations[T]`, `SupportsDistributedLocking[T]`, `SupportsRetentionPolicies`, `SupportsSavepoints`.
 - **Broker**: `EventPublisher`, `EventConsumer`, `ConsumedMessage`, `AckHandle` / `NullAckHandle`, `EnvelopeParser`, `EnvelopeData`, `InboxHandler`. `AckHandle` has `commit()` and `rewind()`; `rewind()` is a no-op unless the broker needs it.
 - **Transaction providers**: `InboxTransactionProviderProtocol`, `OutboxTransactionProviderProtocol` (under `omni_box.core.protocols.transaction`).
 - **Metrics**: `InboxMetrics`, `OutboxMetrics`, `ProcessingMetrics` (under `omni_box.core.protocols.metrics`).

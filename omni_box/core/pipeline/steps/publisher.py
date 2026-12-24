@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from contextlib import AbstractAsyncContextManager, nullcontext
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -12,6 +13,7 @@ from .handler import HandlerExecutionStep
 
 if TYPE_CHECKING:
     from ...models.entities import BaseEvent
+    from ...protocols.repository import EventRepository
     from ..context import ProcessingContext
 
 logger = structlog.get_logger(__name__)
@@ -44,6 +46,10 @@ class PublisherExecutionStep[T: BaseEvent](HandlerExecutionStep[T]):
             context.mark_failed(event.id, deferred, count_as_attempt=False, status=EventHandlerStatus.RETRY)
             return StepResult.next()
         return await super().execute(event, context)
+
+    def _savepoint(self, repo: EventRepository[T]) -> AbstractAsyncContextManager[Any]:
+        """None: a publisher talks to the broker, and a savepoint costs two round trips per event."""
+        return nullcontext()
 
     def _timed_out(self, event: T, context: ProcessingContext[T]) -> None:
         """A publish the broker did not acknowledge in time is the broker's problem, not the row's."""
