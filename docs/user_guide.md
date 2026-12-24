@@ -187,6 +187,14 @@ The batch processor owns the retry budget: a handler that fails leaves the row `
 why draining rows here — rather than in the runner's handler — is how you get retries out of
 the table.
 
+The batch is one transaction, and on PostgreSQL each handler runs in a savepoint of it. What a
+handler wrote through `repo.session` is undone when it raises, times out or returns
+`handler_retry(...)`, so the retry starts clean, and a database error in one handler fails that
+event only: the rest of the batch still commits. One case takes the whole batch down: a handler
+cancelled by `process_timeout` while a statement is running loses the connection, and every event
+of the batch comes back with no attempt spent. Set PostgreSQL's `statement_timeout` below
+`process_timeout`, so that a slow statement ends as an error in its own savepoint instead.
+
 ### Option C — automated event routing
 
 `EventRouter` keys handlers by `(topic, event_type, schema_version)`, and

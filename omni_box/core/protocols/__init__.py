@@ -12,6 +12,7 @@ from .features import (
     SupportsBulkOperations,
     SupportsDistributedLocking,
     SupportsRetentionPolicies,
+    SupportsSavepoints,
 )
 from .handlers import InboxHandler
 from .publishers import EventPublisher
@@ -46,4 +47,5 @@ __all__ = [
     "SupportsBulkOperations",
     "SupportsDistributedLocking",
     "SupportsRetentionPolicies",
+    "SupportsSavepoints",
 ]

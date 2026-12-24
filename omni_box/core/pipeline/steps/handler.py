@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ....utils.backoff import calculate_backoff_with_jitter
 from ....utils.datetime import utc_now
@@ -13,6 +14,7 @@ from ...constants import (
     DEFAULT_TRANSIENT_RETRY_DELAY_SECONDS,
 )
 from ...exceptions import TransientError
+from ...protocols.features import SupportsSavepoints
 from ...services.results import EventHandlerResult, EventHandlerStatus, coerce_handler_outcome
 from ..step import BaseProcessingStep, StepResult
 
@@ -20,6 +22,14 @@ if TYPE_CHECKING:
     from ...models.entities import BaseEvent
     from ...protocols.repository import EventRepository
     from ..context import ProcessingContext
+
+
+class _FailureReturnedError(Exception):
+    """Rolls the event's savepoint back when its handler returns a failure instead of raising one."""
+
+    def __init__(self, outcome: EventHandlerResult) -> None:
+        super().__init__(outcome.error_message)
+        self.outcome = outcome
 
 
 class HandlerExecutionStep[T: BaseEvent](BaseProcessingStep[T]):
@@ -36,6 +46,11 @@ class HandlerExecutionStep[T: BaseEvent](BaseProcessingStep[T]):
     capped at ``retry_backoff_cap_seconds``, with equal jitter (a random delay
     between half of that and all of it). ``retry_backoff_base_seconds=0``
     retries on the next cycle.
+
+    When the repository implements ``SupportsSavepoints`` each handler runs in
+    a savepoint of the batch's transaction. A handler that raises, times out or
+    returns a failure has its own writes undone, and a database error in it
+    fails that event alone instead of aborting the transaction for the batch.
     """
 
     def __init__(
@@ -62,8 +77,7 @@ class HandlerExecutionStep[T: BaseEvent](BaseProcessingStep[T]):
     ) -> StepResult:
         """Process event with handler."""
         try:
-            raw = await asyncio.wait_for(self._handler(event, context.repo), timeout=self._timeout)
-            outcome = coerce_handler_outcome(raw)
+            outcome = await self._run_handler(event, context)
 
             if not outcome.processed:
                 context.mark_skipped(
@@ -92,6 +106,21 @@ class HandlerExecutionStep[T: BaseEvent](BaseProcessingStep[T]):
             )
 
         return StepResult.next()
+
+    async def _run_handler(self, event: T, context: ProcessingContext[T]) -> EventHandlerResult:
+        """Await the handler inside the event's savepoint, which a failure of any kind rolls back."""
+        try:
+            async with self._savepoint(context.repo):
+                raw = await asyncio.wait_for(self._handler(event, context.repo), timeout=self._timeout)
+                outcome = coerce_handler_outcome(raw)
+                if outcome.processed and not outcome.success:
+                    raise _FailureReturnedError(outcome)  # noqa: TRY301
+        except _FailureReturnedError as failure:
+            return failure.outcome
+        return outcome
+
+    def _savepoint(self, repo: EventRepository[T]) -> AbstractAsyncContextManager[Any]:
+        return repo.savepoint() if isinstance(repo, SupportsSavepoints) else nullcontext()
 
     def _backoff(self, event: T) -> datetime | None:
         """When a counted failure is retried; ``None`` keeps the row's schedule, so the next cycle."""

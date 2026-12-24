@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Protocol, Unpack, runtime_checkable
+from contextlib import AbstractAsyncContextManager
+from typing import Any, Protocol, Unpack, runtime_checkable
 from uuid import UUID
 
 from ..models.entities import BaseEvent
@@ -66,4 +67,13 @@ class SupportsRetentionPolicies(Protocol):
 
     async def release_stale_locks(self, stale_timeout_seconds: int) -> int:
         """Release locks that have exceeded their TTL."""
+        ...
+
+
+@runtime_checkable
+class SupportsSavepoints(Protocol):
+    """Storage can undo part of the transaction the repository runs in."""
+
+    def savepoint(self) -> AbstractAsyncContextManager[Any]:
+        """Open a savepoint: released when the block ends, rolled back when it raises."""
         ...

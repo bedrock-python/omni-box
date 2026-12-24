@@ -19,7 +19,7 @@ Pure Python, framework-agnostic.
 - Exceptions: `OmniBoxError`, `StorageError` family, `InboxPersistError`, `UnsupportedCapabilityError`, …
 - Protocols (`omni_box.core.protocols`):
   - Repository: `EventRepository[T]`, `OutboxEventRepository`, `InboxEventRepository`, `FetchFilters`, `RepositoryCapabilities`.
-  - Capabilities: `SupportsBulkOperations`, `SupportsDistributedLocking`, `SupportsRetentionPolicies`.
+  - Capabilities: `SupportsBulkOperations`, `SupportsDistributedLocking`, `SupportsRetentionPolicies`, `SupportsSavepoints`.
   - Broker: `EventPublisher`, `EventConsumer`, `ConsumedMessage`, `AckHandle`, `EnvelopeParser`, `InboxHandler`.
   - Transaction providers: `InboxTransactionProviderProtocol`, `OutboxTransactionProviderProtocol`.
   - Metrics: `InboxMetrics`, `OutboxMetrics`, `ProcessingMetrics`.

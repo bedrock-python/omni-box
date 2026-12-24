@@ -276,7 +276,7 @@ a value or a list. Capability protocols in `omni_box.core.protocols.features`:
 `SupportsBulkOperations` (`bulk_create`, `bulk_mark_completed`, `bulk_mark_failed`,
 `bulk_release_locks`), `SupportsDistributedLocking` (`fetch_and_lock_pending`,
 `refresh_lock`, `release_lock`, `force_unlock`), `SupportsRetentionPolicies`
-(`delete_old_completed`, `release_stale_locks`). The builder accepts either the structural
+(`delete_old_completed`, `release_stale_locks`), `SupportsSavepoints` (`savepoint`). The builder accepts either the structural
 match or the `capabilities` flags.
 
 ### High-level services
@@ -341,7 +341,7 @@ event, `StepResult.stop()` ends the whole batch.
 
 | Step (`omni_box.core.pipeline.steps`) | What it does |
 |---|---|
-| `HandlerExecutionStep(handler, timeout=30.0, *, retry_backoff_base_seconds=10.0, retry_backoff_cap_seconds=3600.0)` | awaits the handler, turns the outcome into `mark_completed` / `mark_failed` / `mark_skipped` on the context. Every processor needs one. A `TransientError` out of the handler is recorded without spending an attempt; a timeout counts. A counted failure with no `next_retry_at` of its own is rescheduled after the backoff of rule 9 |
+| `HandlerExecutionStep(handler, timeout=30.0, *, retry_backoff_base_seconds=10.0, retry_backoff_cap_seconds=3600.0)` | awaits the handler, turns the outcome into `mark_completed` / `mark_failed` / `mark_skipped` on the context. Every processor needs one. A `TransientError` out of the handler is recorded without spending an attempt; a timeout counts. A counted failure with no `next_retry_at` of its own is rescheduled after the backoff of rule 9. With a repository that implements `SupportsSavepoints` (the PostgreSQL ones do) each handler runs in a savepoint: a failure, raised or returned, undoes that handler's writes and leaves the rest of the batch intact. Keep `statement_timeout` below `timeout`: a handler cancelled in the middle of a statement loses the connection, and the whole batch with it |
 | `PublisherExecutionStep(publish, timeout=30.0)` | the outbox's handler step, installed by `create_outbox_processor`. A `TransientError` **or a timeout** is recorded without spending an attempt, and it ends this cycle's publishing: the rest of the batch is recorded the same way, unpublished and unrescheduled, so one dead broker costs one probe per cycle |
 | `SiblingDeduplicationStep(enabled=True)` | skips the event when a *completed* row shares its `(message_id, consumer_group)`. Inbox only |
 | `MetricsStep(metrics)` | emits counters and durations at `on_batch_end` |
