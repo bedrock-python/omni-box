@@ -39,7 +39,7 @@ Key parameters:
 - `exactly_once_commit_on_failed` — when `True`, also commit on handler failure under `EXACTLY_ONCE_INBOX` (typically combined with DLQ).
 - `on_invalid_message` — async callback for a message the inbox can never store. It is committed after the callback; without one it blocks its partition (see [Troubleshooting](../troubleshooting.md#5-inbox-commit-anomalies)).
 - `process_timeout` — per-message handler timeout.
-- `concurrency_limit` — outer semaphore around `process_one`.
+- `concurrency_limit` — outer semaphore around `process_one`, for an application that runs several calls at once; `run_forever` handles one message at a time. On Kafka the committed offset never passes a message that is still being handled.
 
 ## `EventProcessorBuilder`
 

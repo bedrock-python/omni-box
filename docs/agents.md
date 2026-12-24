@@ -431,8 +431,12 @@ included, is raised as it is and counts.
 `KafkaEventConsumer(consumer, *, payload_loader=None, message_id_getter=None,
 event_type_getter=None, source_getter=None, envelope_parser=None)` — you own the
 `AIOKafkaConsumer` and should set `enable_auto_commit=False`. Its ack handle commits
-`offset + 1` and rewinds by seeking the partition back to the record, if the partition is
-still assigned. A record whose payload cannot be decoded raises out of `getone()` before
+up to the oldest record of the partition that is still in flight, so `offset + 1` when
+messages are handled one at a time, and rewinds by seeking the partition back to the
+record, if the partition is still assigned. Several `process_one()` calls may therefore run
+at once: a record that finishes early is committed together with the slower ones before it.
+Reading from the adapter yourself, commit or rewind every message, not only the last of a
+batch: a message you still hold keeps the offset from passing it. A record whose payload cannot be decoded raises out of `getone()` before
 there is a handle, and is not rewound. Without a
 `message_id_getter` the message id is the `message_id` or `event_id` header, falling back
 to `"{topic}:{partition}:{offset}"`.

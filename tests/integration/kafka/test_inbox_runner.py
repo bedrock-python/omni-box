@@ -194,3 +194,49 @@ async def test__inbox_runner__failing_record_then_restart__the_failing_record_co
     assert second_after_restart.committed is True
     assert await _invoices_by_order(sessions) == {"A": 1, "B": 1}
     assert await _committed_offset(kafka_bootstrap, kafka_topic, group) == 2
+
+
+async def test__inbox_runner__later_record_finishes_first_then_restart__the_earlier_one_is_not_lost(
+    kafka_bootstrap: str,
+    kafka_topic: str,
+    kafka_producer: AIOKafkaProducer,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    # Arrange: three process_one calls at once, and A is still running when B and C are done
+    group = f"billing-{uuid4().hex[:6]}"
+    await _produce(kafka_producer, kafka_topic, ["A", "B", "C"])
+
+    async def slow_for_a(event: InboxEvent, repo: InboxEventRepository) -> None:
+        if event.payload["order_id"] == "A":
+            await asyncio.sleep(60)
+        await _write_invoice(event, repo)
+
+    first = _runner(kafka_bootstrap, kafka_topic, group, slow_for_a, _Transactions(sessions))
+    await first.start()
+    calls = [asyncio.create_task(first.process_one()) for _ in range(3)]
+    try:
+
+        async def two_done() -> None:
+            while sum(call.done() for call in calls) < 2:
+                await asyncio.sleep(0.05)
+
+        await asyncio.wait_for(two_done(), timeout=20)
+        committed_while_a_runs = await _committed_offset(kafka_bootstrap, kafka_topic, group)
+    finally:
+        # Act: the process goes down with A unfinished, and another one takes over
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
+        await first.stop()
+    restarted = _runner(kafka_bootstrap, kafka_topic, group, _write_invoice, _Transactions(sessions))
+    await restarted.start()
+    try:
+        results = [await asyncio.wait_for(restarted.process_one(), timeout=20) for _ in range(3)]
+    finally:
+        await restarted.stop()
+
+    # Assert
+    assert committed_while_a_runs in (None, 0)
+    assert [result.duplicate for result in results] == [False, True, True]
+    assert await _invoices_by_order(sessions) == {"A": 1, "B": 1, "C": 1}
+    assert await _committed_offset(kafka_bootstrap, kafka_topic, group) == 3

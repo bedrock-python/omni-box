@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
+from weakref import WeakValueDictionary
 
 import meteorjson as orjson
 from aiokafka import AIOKafkaConsumer, TopicPartition
@@ -51,16 +53,84 @@ class DefaultEnvelopeParser(EnvelopeParser):
         )
 
 
-class _KafkaCommitAckHandle(AckHandle):
-    """Per-record handle: commits ``record.offset + 1`` for its topic-partition, rewinds to ``record.offset``."""
+class _PartitionProgress:
+    """Which records of one partition were read, and which of them are finished.
 
-    def __init__(self, consumer: AIOKafkaConsumer, record: ConsumerRecord) -> None:
+    A Kafka commit is a position: it acknowledges every record before it. With
+    several records of a partition in flight, a later one can finish first, so
+    what gets committed is the oldest record that is not finished yet, or the end
+    of what was read when there is none.
+
+    A partition that comes back after a rebalance is read again from the committed
+    offset. A record at or below ``_read_to`` that nobody rewound to means that, or
+    a ``seek`` by the application, and the partition starts over with a new object.
+    Handles of the old one then do nothing: their records are delivered again.
+    """
+
+    def __init__(self, consumer: AIOKafkaConsumer, partition: TopicPartition, offset: int) -> None:
         self._consumer = consumer
-        self._record = record
+        self._partition = partition
+        self._committed = offset
+        self._read_to = offset - 1
+        self._end = offset
+        # Weak: a message the application dropped without a commit or a rewind must not hold the offset back.
+        self._in_flight: WeakValueDictionary[int, _KafkaCommitAckHandle] = WeakValueDictionary()
+        self._rewound: set[int] = set()
+        self._commit_lock = asyncio.Lock()
+        self.abandoned = False
+
+    def follows(self, offset: int) -> bool:
+        """Whether a record with this offset continues what was read, rather than starting over."""
+        return offset > self._read_to
+
+    def deliver(self, offset: int) -> _KafkaCommitAckHandle:
+        handle = _KafkaCommitAckHandle(self, offset)
+        # Rewound records behind this one will not come again: the application
+        # sought past them, or the broker deleted them.
+        self._rewound = {rewound for rewound in self._rewound if rewound > offset}
+        self._in_flight[offset] = handle
+        self._read_to = offset
+        self._end = max(self._end, offset + 1)
+        return handle
+
+    async def finish(self, offset: int) -> None:
+        self._in_flight.pop(offset, None)
+        self._rewound.discard(offset)
+        async with self._commit_lock:
+            position = min([*self._in_flight.keys(), *self._rewound], default=self._end)
+            if self.abandoned or position == self._committed:
+                return
+            await self._consumer.commit({self._partition: position})
+            self._committed = position
+
+    def rewind(self, offset: int) -> None:
+        if self.abandoned:
+            return
+        if self._partition not in self._consumer.assignment():
+            self.abandoned = True
+            return
+        self._in_flight.pop(offset, None)
+        self._rewound.add(offset)
+        # Above ``_read_to`` the partition is already on its way back to an earlier record.
+        if offset <= self._read_to:
+            self._consumer.seek(self._partition, offset)
+            self._read_to = offset - 1
+
+
+class _KafkaCommitAckHandle(AckHandle):
+    """Per-record handle over the progress of the record's partition."""
+
+    def __init__(self, progress: _PartitionProgress, offset: int) -> None:
+        self._progress = progress
+        self._offset = offset
 
     async def commit(self) -> None:
-        tp = TopicPartition(self._record.topic, self._record.partition)
-        await self._consumer.commit({tp: self._record.offset + 1})
+        """Mark the record finished and commit up to the oldest record that is not.
+
+        While an earlier record of the partition is in flight nothing past it is
+        committed; the commit of that record then covers this one.
+        """
+        await self._progress.finish(self._offset)
 
     async def rewind(self) -> None:
         """Seek the partition back to this record, so the next fetch returns it again.
@@ -68,9 +138,7 @@ class _KafkaCommitAckHandle(AckHandle):
         A partition that is no longer assigned is left alone: whoever owns it now
         starts from the committed offset, which is this record or an earlier one.
         """
-        tp = TopicPartition(self._record.topic, self._record.partition)
-        if tp in self._consumer.assignment():
-            self._consumer.seek(tp, self._record.offset)
+        self._progress.rewind(self._offset)
 
 
 class KafkaEventConsumer(EventConsumer):
@@ -80,6 +148,9 @@ class KafkaEventConsumer(EventConsumer):
     bootstrap servers, ``group_id``, topic subscriptions and (typically)
     ``enable_auto_commit=False``. This adapter only normalizes records into
     :class:`ConsumedMessage` and exposes a per-record commit ack handle.
+
+    Several messages may be in flight at once. Commit or rewind each of them: the
+    committed offset does not pass a message that is still held.
     """
 
     def __init__(
@@ -98,6 +169,7 @@ class KafkaEventConsumer(EventConsumer):
         self._event_type_getter = event_type_getter or self._default_event_type_getter
         self._source_getter = source_getter or self._default_source_getter
         self._envelope_parser = envelope_parser or DefaultEnvelopeParser()
+        self._progress: dict[TopicPartition, _PartitionProgress] = {}
 
     async def start(self) -> None:
         await self._consumer.start()
@@ -124,9 +196,18 @@ class KafkaEventConsumer(EventConsumer):
             correlation_id=envelope.correlation_id,
             causation_id=envelope.causation_id,
             schema_version=envelope.schema_version,
-            ack_handle=_KafkaCommitAckHandle(self._consumer, record),
+            ack_handle=self._deliver(record),
             raw_message=record,
         )
+
+    def _deliver(self, record: ConsumerRecord) -> AckHandle:
+        partition = TopicPartition(record.topic, record.partition)
+        progress = self._progress.get(partition)
+        if progress is None or progress.abandoned or not progress.follows(record.offset):
+            if progress is not None:
+                progress.abandoned = True
+            progress = self._progress[partition] = _PartitionProgress(self._consumer, partition, record.offset)
+        return progress.deliver(record.offset)
 
     @staticmethod
     def _decode_headers(record: ConsumerRecord) -> dict[str, str] | None:
