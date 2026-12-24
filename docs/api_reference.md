@@ -206,7 +206,7 @@ All inherit from `OmniBoxError`.
 `omni_box.infra.brokers.kafka`:
 
 - `KafkaEventPublisher(producer, converter, *, max_infra_retries=3)` — built on top of `aiokafka.AIOKafkaProducer`. The caller owns the producer lifecycle (`start`/`stop`). A broker that does not answer — connection and node errors, request and client timeouts, and an unknown topic the broker will not confirm with a metadata refresh either — is retried `max_infra_retries` times and then raised as `TransientError`, which costs the row no attempt. Anything else, including a record the broker rejects, is raised as it is and counts.
-- `KafkaEventConsumer` — wraps `aiokafka.AIOKafkaConsumer` and exposes per-record `AckHandle`s: `commit()` commits `offset + 1`, `rewind()` seeks the partition back to the record. Use `DefaultEnvelopeParser` or provide your own `EnvelopeParser`.
+- `KafkaEventConsumer` — wraps `aiokafka.AIOKafkaConsumer` and exposes per-record `AckHandle`s: `commit()` marks the record finished and commits up to the oldest record of the partition that is not (`offset + 1` when messages are handled one at a time), `rewind()` seeks the partition back to the record. Commit or rewind every message you read, not only the last of a batch. Use `DefaultEnvelopeParser` or provide your own `EnvelopeParser`.
 
 Neither adapter depends on any external "kit" package; only `aiokafka` is required.
 

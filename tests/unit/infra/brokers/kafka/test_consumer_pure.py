@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import meteorjson as orjson
 import pytest
+from aiokafka import TopicPartition
 
-from omni_box.core.protocols import EnvelopeParser
+from omni_box.core.protocols import AckHandle, EnvelopeParser
 from omni_box.infra.brokers.kafka.consumer import (
     DefaultEnvelopeParser,
     KafkaEventConsumer,
-    _KafkaCommitAckHandle,
 )
 
 pytestmark = pytest.mark.unit
@@ -124,53 +125,200 @@ class TestDefaultEnvelopeParser:
 
 
 # ---------------------------------------------------------------------------
-# _KafkaCommitAckHandle
+# Ack handles
 # ---------------------------------------------------------------------------
 
+_TP = TopicPartition("my-topic", 2)
 
-class TestKafkaCommitAckHandle:
-    @pytest.mark.asyncio
-    async def test__commit__calls_consumer_commit_with_offset_plus_one(self) -> None:
+
+class _FakePartition:
+    """An ``AIOKafkaConsumer`` with one partition, read from ``position`` like the real one."""
+
+    def __init__(self, records: int) -> None:
+        self.position = 0
+        self.assigned = {_TP}
+        self.commits: list[int] = []
+        self.commit_error: Exception | None = None
+        self._records = records
+
+    def assignment(self) -> set[TopicPartition]:
+        return self.assigned
+
+    def seek(self, partition: TopicPartition, offset: int) -> None:
+        assert partition == _TP
+        self.position = offset
+
+    async def getone(self) -> MagicMock:
+        assert self.position < self._records, "nothing left to read"
+        record = _make_record(topic=_TP.topic, partition=_TP.partition, offset=self.position)
+        self.position += 1
+        return record
+
+    async def commit(self, offsets: dict[TopicPartition, int]) -> None:
+        await asyncio.sleep(0)
+        if self.commit_error is not None:
+            raise self.commit_error
+        self.commits.append(offsets[_TP])
+
+
+async def _read(consumer: KafkaEventConsumer, count: int) -> list[AckHandle]:
+    handles = [(await consumer.getone()).ack_handle for _ in range(count)]
+    return [handle for handle in handles if handle is not None]
+
+
+class TestKafkaAckHandle:
+    async def test__commit__one_record_at_a_time__commits_offset_plus_one(self) -> None:
         # Arrange
-        consumer = AsyncMock()
-        record = _make_record(topic="my-topic", partition=2, offset=5)
-        handle = _KafkaCommitAckHandle(consumer, record)
+        kafka = _FakePartition(records=3)
+        consumer = KafkaEventConsumer(kafka)
 
         # Act
-        await handle.commit()
+        for _ in range(3):
+            [handle] = await _read(consumer, 1)
+            await handle.commit()
 
         # Assert
-        from aiokafka import TopicPartition
+        assert kafka.commits == [1, 2, 3]
 
-        consumer.commit.assert_awaited_once_with({TopicPartition("my-topic", 2): 6})
-
-    @pytest.mark.asyncio
-    async def test__rewind__assigned_partition__seeks_back_to_the_record(self) -> None:
+    async def test__commit__earlier_record_in_flight__waits_for_it(self) -> None:
         # Arrange
-        from aiokafka import TopicPartition
+        kafka = _FakePartition(records=4)
+        first, second, third, fourth = await _read(KafkaEventConsumer(kafka), 4)
 
-        consumer = MagicMock()
-        consumer.assignment.return_value = {TopicPartition("my-topic", 2)}
-        handle = _KafkaCommitAckHandle(consumer, _make_record(topic="my-topic", partition=2, offset=5))
+        # Act / Assert: nothing to commit until the first is done, then everything up to the hole
+        await second.commit()
+        await fourth.commit()
+        assert kafka.commits == []
+        await first.commit()
+        assert kafka.commits == [2]
+        await third.commit()
+        assert kafka.commits == [2, 4]
+
+    async def test__commit__several_at_once__last_commit_covers_all(self) -> None:
+        # Arrange
+        kafka = _FakePartition(records=3)
+        handles = await _read(KafkaEventConsumer(kafka), 3)
 
         # Act
-        await handle.rewind()
+        await asyncio.gather(*(handle.commit() for handle in handles))
 
         # Assert
-        consumer.seek.assert_called_once_with(TopicPartition("my-topic", 2), 5)
+        assert kafka.commits == sorted(set(kafka.commits))
+        assert kafka.commits[-1] == 3
 
-    @pytest.mark.asyncio
+    async def test__commit__broker_rejects_it__next_commit_covers_the_record(self) -> None:
+        # Arrange
+        kafka = _FakePartition(records=2)
+        first, second = await _read(KafkaEventConsumer(kafka), 2)
+        kafka.commit_error = RuntimeError("commit failed")
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await first.commit()
+
+        # Act
+        kafka.commit_error = None
+        await second.commit()
+
+        # Assert
+        assert kafka.commits == [2]
+
+    async def test__commit__earlier_message_dropped_by_the_application__does_not_wait_for_it(self) -> None:
+        # Arrange
+        kafka = _FakePartition(records=2)
+        handles = await _read(KafkaEventConsumer(kafka), 2)
+        last = handles.pop()
+
+        # Act: nobody can commit or rewind the first one any more
+        handles.clear()
+        await last.commit()
+
+        # Assert
+        assert kafka.commits == [2]
+
+    async def test__rewind__record_is_read_again_and_holds_the_offset_until_done(self) -> None:
+        # Arrange
+        kafka = _FakePartition(records=3)
+        consumer = KafkaEventConsumer(kafka)
+        first, second, third = await _read(consumer, 3)
+        await first.commit()
+
+        # Act
+        await second.rewind()
+        await third.commit()
+
+        # Assert
+        assert kafka.position == 1
+        assert kafka.commits == [1]
+        [again] = await _read(consumer, 1)
+        await again.commit()
+        assert kafka.commits == [1, 3]
+
+    async def test__rewind__two_records__the_earlier_one_wins_in_either_order(self) -> None:
+        # Arrange
+        for order in (0, 1), (1, 0):
+            kafka = _FakePartition(records=2)
+            handles = await _read(KafkaEventConsumer(kafka), 2)
+
+            # Act
+            for index in order:
+                await handles[index].rewind()
+
+            # Assert
+            assert kafka.position == 0
+
+    async def test__rewind__application_seeks_past_the_record__it_stops_holding_the_offset(self) -> None:
+        # Arrange
+        kafka = _FakePartition(records=3)
+        consumer = KafkaEventConsumer(kafka)
+        [poison] = await _read(consumer, 1)
+        await poison.rewind()
+
+        # Act
+        kafka.seek(_TP, 1)
+        [after] = await _read(consumer, 1)
+        await after.commit()
+
+        # Assert
+        assert kafka.commits == [2]
+
     async def test__rewind__partition_no_longer_assigned__leaves_it_to_the_new_owner(self) -> None:
         # Arrange
-        consumer = MagicMock()
-        consumer.assignment.return_value = set()
-        handle = _KafkaCommitAckHandle(consumer, _make_record(topic="my-topic", partition=2, offset=5))
+        kafka = _FakePartition(records=2)
+        consumer = KafkaEventConsumer(kafka)
+        first, _second = await _read(consumer, 2)
+        kafka.assigned = set()
 
         # Act
-        await handle.rewind()
+        await first.rewind()
 
         # Assert
-        consumer.seek.assert_not_called()
+        assert kafka.position == 2
+
+        # Act: it comes back, after the other owner has committed two records
+        kafka.assigned = {_TP}
+        kafka._records = 3
+        [third] = await _read(consumer, 1)
+        await third.commit()
+
+        # Assert
+        assert kafka.commits == [3]
+
+    async def test__rebalance__partition_read_again_from_the_committed_offset__old_handles_do_nothing(self) -> None:
+        # Arrange: two records in flight when the partition is taken away and given back
+        kafka = _FakePartition(records=2)
+        consumer = KafkaEventConsumer(kafka)
+        old_first, old_second = await _read(consumer, 2)
+        kafka.position = 0
+        [first] = await _read(consumer, 1)
+
+        # Act / Assert: the second record is on its way again, so nothing may commit past it
+        await old_second.commit()
+        await first.commit()
+        assert kafka.commits == [1]
+        await old_first.rewind()
+        assert kafka.position == 1
+        [second] = await _read(consumer, 1)
+        await second.commit()
+        assert kafka.commits == [1, 2]
 
 
 # ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@ Key parameters:
 - `commit_offset_policy` — `ON_PERSIST` (default) or `ON_SUCCESS`. Only used by `AT_LEAST_ONCE`.
 - `exactly_once_commit_on_failed` — when `True`, also commit on handler failure under `EXACTLY_ONCE_INBOX` (typically combined with DLQ).
 - `process_timeout` — per-message handler timeout.
-- `concurrency_limit` — outer semaphore around `process_one`.
+- `concurrency_limit` — outer semaphore around `process_one`, for an application that runs several calls at once; `run_forever` handles one message at a time. On Kafka the committed offset never passes a message that is still being handled.
 
 ## `EventProcessorBuilder`
 
