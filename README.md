@@ -44,7 +44,7 @@ Something else is probably the better fit when:
 ## Requirements
 
 - Python **3.12+** (uses PEP 695 generics).
-- The core package only depends on `pydantic`, `orjson`, and `structlog`.
+- The core package only depends on `pydantic`, `meteorjson` (a patched drop-in fork of `orjson`), and `structlog`.
 
 ## Installation
 

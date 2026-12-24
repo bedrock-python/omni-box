@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
-import orjson
+import meteorjson as orjson
 from aiokafka import AIOKafkaConsumer, TopicPartition
 from pydantic import JsonValue
 

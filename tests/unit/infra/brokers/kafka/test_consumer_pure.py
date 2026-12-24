@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
 
-import orjson
+import meteorjson as orjson
 import pytest
 
 from omni_box.core.protocols import EnvelopeParser

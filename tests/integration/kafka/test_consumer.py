@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 from uuid import uuid4
 
-import orjson
+import meteorjson as orjson
 import pytest
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 from pydantic import JsonValue
