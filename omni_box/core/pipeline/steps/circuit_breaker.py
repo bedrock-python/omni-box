@@ -75,9 +75,8 @@ class CircuitBreakerStep[T: BaseEvent](BaseProcessingStep[T]):
                 )
                 self._is_open = True
                 self._opened_at = utc_now()
-        else:
+        elif not self._is_open:
+            # While open the breaker stops the event before the handler sees it: that is not a success.
             if self._consecutive_failures > 0:
                 logger.info("Circuit breaker resetting due to success")
             self._consecutive_failures = 0
-            self._is_open = False
-            self._opened_at = None

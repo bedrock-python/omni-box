@@ -346,7 +346,7 @@ event, `StepResult.stop()` ends the whole batch.
 | `SiblingDeduplicationStep(enabled=True)` | skips the event when a *completed* row shares its `(message_id, consumer_group)`. Inbox only |
 | `MetricsStep(metrics)` | emits counters and durations at `on_batch_end` |
 | `OpenTelemetryStep(service_name="omni-box")` | one span per event; needs the `opentelemetry` extra, silently inert without it |
-| `CircuitBreakerStep(failure_threshold=5, recovery_timeout_seconds=60)` | stops the batch after N consecutive failures. In-process state |
+| `CircuitBreakerStep(failure_threshold=5, recovery_timeout_seconds=60)` | stops the batch after N consecutive failures, and every batch after it until the recovery timeout has passed. The events it held back come back in `remaining_event_ids`, unlocked. In-process state, kept in the step object |
 | `DLQStep(dlq_storage)` | on the last counted attempt, calls `dlq_storage.move_to_dlq(event, error)` |
 
 Fetch strategies: `DistributedLockingFetchStrategy(ttl=300)`,
@@ -551,7 +551,9 @@ base of the two protocols, not a third implementation. `EventBatchProcessor` set
     before the fetch — returning `True` there locks nothing at all — and again before each
     event. What was already processed is committed; the events left untouched come back in
     `remaining_event_ids`, still locked, for `release_stale_locks` or your own
-    `release_lock` to clear. The event in flight always runs to completion.
+    `release_lock` to clear. The event in flight always runs to completion. A step that
+    returns `StepResult.stop()` is different: the events it left come back in
+    `remaining_event_ids` too, but their locks are released with the batch.
 19. **There is no scheduler.** The relay loop, its sleep, its shutdown and the maintenance
     cadence are yours to write.
 20. **The outbox keeps order per `(topic, partition_key)`, by `created_at`.**

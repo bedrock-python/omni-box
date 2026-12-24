@@ -9,6 +9,7 @@ import pytest
 
 from omni_box.core.models.entities import OutboxEvent
 from omni_box.core.pipeline.context import ProcessingContext
+from omni_box.core.pipeline.pipeline import ProcessingPipeline
 from omni_box.core.pipeline.steps.circuit_breaker import CircuitBreakerStep
 from tests.helpers import create_fake_event
 
@@ -167,3 +168,43 @@ async def test__circuit_breaker__threshold_already_open__on_event_end_does_not_r
     # Assert
     assert step._is_open is True
     assert step._opened_at == original_opened_at
+
+
+async def test__circuit_breaker__event_blocked_while_open__stays_open(
+    context: ProcessingContext[OutboxEvent],
+) -> None:
+    # Arrange
+    step: CircuitBreakerStep[OutboxEvent] = CircuitBreakerStep(failure_threshold=1)
+    failed_event = create_fake_event(id=uuid4())
+    context.mark_failed(failed_event.id, "boom")
+    await step.on_event_end(failed_event, context)
+    opened_at = step._opened_at
+    pipeline: ProcessingPipeline[OutboxEvent] = ProcessingPipeline([step])
+
+    # Act: the blocked event reaches the end hook without a failure of its own
+    await pipeline.process_batch([create_fake_event(id=uuid4())], context)
+
+    # Assert
+    assert (await step.execute(create_fake_event(id=uuid4()), context)).should_stop_pipeline is True
+    assert step._opened_at == opened_at
+
+
+async def test__circuit_breaker__first_event_after_recovery_fails__opens_again(
+    context: ProcessingContext[OutboxEvent],
+) -> None:
+    # Arrange: opened by three failures, and the recovery timeout has passed
+    step: CircuitBreakerStep[OutboxEvent] = CircuitBreakerStep(failure_threshold=3, recovery_timeout_seconds=30)
+    for _ in range(3):
+        failed_event = create_fake_event(id=uuid4())
+        context.mark_failed(failed_event.id, "boom")
+        await step.on_event_end(failed_event, context)
+    step._opened_at = datetime.now(UTC) - timedelta(seconds=35)
+    probe = create_fake_event(id=uuid4())
+    assert (await step.execute(probe, context)).should_stop_pipeline is False
+
+    # Act
+    context.mark_failed(probe.id, "still down")
+    await step.on_event_end(probe, context)
+
+    # Assert
+    assert (await step.execute(create_fake_event(id=uuid4()), context)).should_stop_pipeline is True

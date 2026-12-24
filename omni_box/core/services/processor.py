@@ -6,11 +6,15 @@ from typing import TYPE_CHECKING, Unpack
 
 import structlog
 
+from ..exceptions import EventConcurrentUpdateError
 from ..pipeline.context import ProcessingContext
+from ..protocols.features import SupportsBulkOperations, SupportsDistributedLocking
 from ..protocols.metrics import OutboxMetrics
 from .results import BatchProcessingResult
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from ..models.entities import BaseEvent
     from ..pipeline.pipeline import ProcessingPipeline
     from ..pipeline.strategies.commit import CommitStrategy
@@ -54,7 +58,9 @@ class EventBatchProcessor[T: BaseEvent]:
         ``shutdown_requested_func`` is consulted before the fetch and again
         before every event: once it returns ``True`` no further event is
         processed, the events already handled are committed, and the untouched
-        ones come back in ``BatchProcessingResult.remaining_event_ids``.
+        ones come back in ``BatchProcessingResult.remaining_event_ids``, still
+        locked. A step that stops the batch leaves events there as well, but
+        their locks are released, so any worker can take them at once.
         """
         try:
             if shutdown_requested_func is not None and shutdown_requested_func():
@@ -93,12 +99,17 @@ class EventBatchProcessor[T: BaseEvent]:
                     job_name=self._job_name,
                 )
 
-            # 4. Result
+            # 4. Hand back what a stopped pipeline never got to. After a failed commit the
+            # transaction may accept no more statements, and the caller has to roll it back.
+            if success and context.untouched_ids:
+                await self._release_locks(list(context.untouched_ids), worker_id)
+
+            # 5. Result
             return BatchProcessingResult(
                 processed_event_ids=context.completed_ids,
                 failed_counted=context.failed_counted,
                 failed_noncounted=context.failed_noncounted,
-                remaining_event_ids=context.skipped_ids,
+                remaining_event_ids=context.skipped_ids | context.untouched_ids,
                 commit_failed=not success,
             )
         except (Exception, asyncio.CancelledError) as e:
@@ -110,3 +121,14 @@ class EventBatchProcessor[T: BaseEvent]:
                     error_type=type(e).__name__,
                 )
             raise
+
+    async def _release_locks(self, event_ids: list[UUID], worker_id: str) -> None:
+        """Release the locks this worker still holds; a row another worker took over is left alone."""
+        if isinstance(self._repo, SupportsBulkOperations):
+            try:
+                await self._repo.bulk_release_locks(event_ids, worker_id)
+            except EventConcurrentUpdateError as e:
+                logger.warning("Some locks were already gone", worker_id=worker_id, error=str(e))
+        elif isinstance(self._repo, SupportsDistributedLocking):
+            for event_id in event_ids:
+                await self._repo.release_lock(event_id, worker_id)

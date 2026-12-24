@@ -80,7 +80,8 @@ class ProcessingPipeline[T: BaseEvent]:
         Triggers ``on_batch_start`` and ``on_batch_end`` hooks. Processes
         events sequentially until all are done, a step signals to stop, or
         ``context.shutdown_requested`` returns ``True``. Events left untouched
-        by an early stop are recorded as skipped so the caller can see them in
+        by either are recorded, as ``untouched_ids`` when a step stopped the
+        batch and as skipped on shutdown, so the caller can see them in
         ``BatchProcessingResult.remaining_event_ids``.
 
         Args:
@@ -93,24 +94,31 @@ class ProcessingPipeline[T: BaseEvent]:
                 await step.on_batch_start(context)
 
         # 2. Sequential Event Processing
-        try:
-            for index, event in enumerate(events):
-                if event.id in context.skipped_ids:
-                    continue
+        for index, event in enumerate(events):
+            if event.id in context.skipped_ids:
+                continue
 
-                if context.shutdown_requested is not None and context.shutdown_requested():
-                    remaining = [e.id for e in events[index:] if e.id not in context.skipped_ids]
-                    context.skipped_ids.update(remaining)
-                    logger.info(
-                        "Batch processing stopped: shutdown requested",
-                        worker_id=context.worker_id,
-                        remaining_events=len(remaining),
-                    )
-                    break
+            if context.shutdown_requested is not None and context.shutdown_requested():
+                remaining = [e.id for e in events[index:] if e.id not in context.skipped_ids]
+                context.skipped_ids.update(remaining)
+                logger.info(
+                    "Batch processing stopped: shutdown requested",
+                    worker_id=context.worker_id,
+                    remaining_events=len(remaining),
+                )
+                break
 
+            try:
                 await self.process_event(event, context)
-        except PipelineStoppedError:
-            logger.info("Batch processing stopped early due to pipeline signal")
+            except PipelineStoppedError:
+                settled = {*context.completed_ids, *context.failed_ids, *context.skipped_ids}
+                context.untouched_ids.update(e.id for e in events[index:] if e.id not in settled)
+                logger.info(
+                    "Batch processing stopped early due to pipeline signal",
+                    worker_id=context.worker_id,
+                    remaining_events=len(context.untouched_ids),
+                )
+                break
 
         # 3. Batch End Hooks
         for step in self._steps:
