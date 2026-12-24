@@ -1243,6 +1243,52 @@ async def test__inbox_consumer_runner__handler_error_at_least_once_on_persist__c
     assert ack.commit_count == 1
 
 
+class _CommitFailsTxProvider(_FakeTxProvider):
+    """Runs the body and then fails, as a transaction whose COMMIT is refused does."""
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[Any]:
+        async with super().transaction() as repo:
+            yield repo
+        raise ConnectionResetError("connection lost at commit")
+
+
+@pytest.mark.parametrize("with_handler", [False, True])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"ack_strategy": AckStrategy.AT_LEAST_ONCE, "commit_offset_policy": CommitOffsetPolicy.ON_PERSIST},
+        {"ack_strategy": AckStrategy.AT_LEAST_ONCE, "commit_offset_policy": CommitOffsetPolicy.ON_SUCCESS},
+        {"ack_strategy": AckStrategy.EXACTLY_ONCE_INBOX, "exactly_once_commit_on_failed": True},
+    ],
+)
+async def test__inbox_consumer_runner__transaction_fails_to_commit__does_not_ack(
+    options: dict[str, Any], with_handler: bool
+) -> None:
+    # Arrange
+    ack = _FakeAckHandle()
+
+    async def handler(event: InboxEvent, r: InboxEventRepository) -> EventHandlerResult:
+        return handler_completed()
+
+    runner = InboxConsumerRunner(
+        consumer=_FakeConsumer(messages=[_make_message(ack_handle=ack)]),
+        transaction_provider=_CommitFailsTxProvider(_FakeInboxRepo()),
+        handler=handler if with_handler else None,
+        worker_id="w1",
+        consumer_group="cg1",
+        **options,
+    )
+
+    # Act
+    result = await runner.process_one()
+
+    # Assert
+    assert result.committed is False
+    assert result.processed is False
+    assert ack.commit_count == 0
+
+
 async def test__inbox_consumer_runner__handler_error_at_least_once_on_success__does_not_commit() -> None:
     # Arrange
     ack = _FakeAckHandle()
