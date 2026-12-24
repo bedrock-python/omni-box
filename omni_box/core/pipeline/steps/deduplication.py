@@ -16,7 +16,7 @@ logger = structlog.get_logger(__name__)
 
 
 class SiblingDeduplicationStep(BaseProcessingStep["InboxEvent"]):
-    """Inbox-specific step that skips an event if a sibling event is already completed."""
+    """Inbox-specific step that skips an event, and completes its row, if a sibling event is already completed."""
 
     def __init__(self, enabled: bool = True) -> None:
         self.enabled = enabled
@@ -44,7 +44,8 @@ class SiblingDeduplicationStep(BaseProcessingStep["InboxEvent"]):
         )
 
         if has_sibling:
-            context.mark_skipped(event.id, REASON_DUPLICATE_SIBLING)
+            # The completed row holds the effect; left pending, this one would come back every lease.
+            context.mark_skipped(event.id, REASON_DUPLICATE_SIBLING, complete_row=True)
             return StepResult.skip()
 
         return StepResult.next()

@@ -37,7 +37,7 @@ On the partitioned variant the unique index has to include the partition key —
 
 Inbox rows are deduplicated by **`(message_id, consumer_group)`** (the unique index `idx_inbox_deduplication`). On the partitioned variant the tuple is extended with `created_at` because PostgreSQL requires the partition key in unique indexes — `PostgresInboxRepository` reads the actual columns from `__inbox_dedup_index_columns__`.
 
-`SiblingDeduplicationStep` additionally short-circuits processing when a *completed* sibling row already exists for the same `(message_id, consumer_group)` — useful when you retry a partially failed batch.
+`SiblingDeduplicationStep` additionally short-circuits processing when a *completed* sibling row already exists for the same `(message_id, consumer_group)` — useful when you retry a partially failed batch. The skipped row is completed.
 
 ### Operational checklist
 

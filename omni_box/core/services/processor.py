@@ -106,10 +106,10 @@ class EventBatchProcessor[T: BaseEvent]:
 
             # 5. Result
             return BatchProcessingResult(
-                processed_event_ids=context.completed_ids,
+                processed_event_ids=context.ids_to_complete,
                 failed_counted=context.failed_counted,
                 failed_noncounted=context.failed_noncounted,
-                remaining_event_ids=context.skipped_ids | context.untouched_ids,
+                remaining_event_ids=(context.skipped_ids - context.completed_skips) | context.untouched_ids,
                 commit_failed=not success,
             )
         except (Exception, asyncio.CancelledError) as e:

@@ -80,14 +80,14 @@ graph TD
 1. **Fetch** via the active `FetchStrategy` (distributed locking when the repository supports it, optimistic locking otherwise — auto-selected by `EventProcessorBuilder.build`).
 2. **Process** — for each event, run the registered `ProcessingStep`s against a `ProcessingContext` that accumulates completed / failed / skipped IDs.
 3. **Commit** — `BulkCommitStrategy` (preferred when the repository implements `SupportsBulkOperations`) or `SingleCommitStrategy`.
-4. **Return** a `BatchProcessingResult` (processed IDs, counted/non-counted failures, skipped IDs, `commit_failed` flag).
+4. **Return** a `BatchProcessingResult` (IDs of the completed rows, counted/non-counted failures, IDs of the rows left `pending`, `commit_failed` flag).
 
 ## Inbox commit semantics
 
 `InboxConsumerRunner` supports three strategies:
 
 - **`AT_MOST_ONCE`** — commit the broker offset *before* attempting to persist. Lost messages on crash; never duplicated.
-- **`AT_LEAST_ONCE`** — commit after persistence (`ON_PERSIST`) or after a handler that succeeded or skipped (`ON_SUCCESS`).
+- **`AT_LEAST_ONCE`** — commit after the transaction, whether the handler succeeded or failed (`ON_PERSIST`), or only after a handler that succeeded or skipped (`ON_SUCCESS`). When the handler raises, its transaction rolls back and the inbox row goes with it, so with `ON_PERSIST` that message is acknowledged and not stored.
 - **`EXACTLY_ONCE_INBOX`** — commit only after persistence + handler succeed (or when a duplicate is detected). Combined with the inbox unique index on `(message_id, consumer_group)` this yields effectively-once processing.
 
 The `exactly_once_commit_on_failed` flag (default `False`) lets you commit even on handler failure when the message is unrecoverable — useful when you rely on DLQ + maintenance to clean up.

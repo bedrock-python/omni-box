@@ -81,7 +81,7 @@ Fluent builder. Picks `DistributedLockingFetchStrategy` + `BulkCommitStrategy` a
 | :--- | :--- | :--- |
 | `HandlerExecutionStep` | Runs the user handler inside the pipeline with a timeout. | Required terminal step in every processor. A `TransientError` out of the handler is recorded with `count_as_attempt=False` and rescheduled; a timeout counts. A counted failure without its own `next_retry_at` is retried after `retry_backoff_base_seconds * 2 ** attempts_made` (equal jitter, capped at `retry_backoff_cap_seconds`). |
 | `PublisherExecutionStep` | The outbox's handler step; installed by `create_outbox_processor`. | Subclasses `HandlerExecutionStep`. The publish timeout is transient too, and the first transient failure ends the batch's publishing — the remaining events are recorded the same way, unpublished, with their schedule untouched. |
-| `SiblingDeduplicationStep` | Skips an `InboxEvent` if a sibling row with the same `(message_id, consumer_group)` is already `completed`. | Calls `InboxEventRepository.has_completed_sibling_for_inbox_key`. A no-op on a non-partitioned table — see [storage adapters](storage_adapters.md#inboxeventrepository). |
+| `SiblingDeduplicationStep` | Skips an `InboxEvent` if a sibling row with the same `(message_id, consumer_group)` is already `completed`, and completes the skipped row. | Calls `InboxEventRepository.has_completed_sibling_for_inbox_key`. A no-op on a non-partitioned table — see [storage adapters](storage_adapters.md#inboxeventrepository). |
 | `MetricsStep` | Pushes batch lifecycle counters into an `InboxMetrics` / `OutboxMetrics` sink. | |
 | `OpenTelemetryStep(service_name=...)` | Creates spans for each batch/event. | Requires `opentelemetry` extra. |
 | `CircuitBreakerStep(failure_threshold, recovery_timeout_seconds)` | Stops batch processing after consecutive failures, until the recovery timeout has passed. | **State is process-local; not distributed.** Add Redis-backed coordination if you need cross-replica behaviour. |
@@ -176,7 +176,7 @@ From `omni_box.core.services.results`, re-exported at the top level.
 - `EventHandlerStatus`, `EventHandlerResult`, `BatchProcessingResult`.
 - Helpers: `handler_completed(status=EventHandlerStatus.COMPLETED)`,
   `handler_retry(message, *, count_as_attempt=True, next_retry_at=None, status=EventHandlerStatus.RETRY)`,
-  `handler_skipped(status=EventHandlerStatus.SKIPPED)`. All three take a `status`, not a free-text reason;
+  `handler_skipped(status=EventHandlerStatus.SKIPPED)`, which completes the row; the metrics count it as a duplicate. All three take a `status`, not a free-text reason;
   the message on a retry is the one written to `last_error`.
 
 ## Converters (`omni_box.core.converters`)
