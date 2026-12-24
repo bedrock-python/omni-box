@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from omni_box.core.exceptions import StorageError
+from omni_box.core.exceptions import EventConcurrentUpdateError, StorageError, StorageIntegrityError
 from omni_box.core.models.entities import InboxEvent
 from omni_box.infra.storage.postgres.repositories.inbox import PostgresInboxRepository
 from tests.models import ConcreteInboxEvent, ConcreteInboxEventPartitioned
@@ -119,10 +119,6 @@ async def test__inbox_fetch_existing_event__not_partitioned__skips_created_at_wh
 
 async def test__inbox_create_partitioned__integrity_error__wrapped_as_storage_integrity_error() -> None:
     # Arrange
-    from sqlalchemy.exc import IntegrityError
-
-    from omni_box.core.exceptions import StorageIntegrityError
-
     repo = _make_repo(_session_raising(IntegrityError("stmt", {}, Exception("dup"))), partitioned=True)
 
     # Act / Assert
@@ -137,3 +133,37 @@ async def test__inbox_create_partitioned__sqlalchemy_error__wrapped_as_storage_e
     # Act / Assert
     with pytest.raises(StorageError, match="database error"):
         await repo.create(_make_event())
+
+
+# ---------- bulk_create ----------
+
+
+@pytest.mark.parametrize(
+    ("raised", "wrapped"),
+    [
+        (IntegrityError("stmt", {}, Exception("dup")), StorageIntegrityError),
+        (SQLAlchemyError("boom"), StorageError),
+    ],
+    ids=["integrity", "other"],
+)
+async def test__inbox_bulk_create__database_error__is_wrapped(raised: Exception, wrapped: type[Exception]) -> None:
+    # Arrange
+    repo = _make_repo(_session_raising(raised))
+
+    # Act / Assert
+    with pytest.raises(wrapped, match="bulk creation"):
+        await repo.bulk_create([_make_event()])
+
+
+async def test__inbox_bulk_create__row_neither_inserted_nor_found__raises() -> None:
+    # Arrange: turned down by the index, and gone by the time it is looked up
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+    session = AsyncMock(spec=AsyncSession)
+    session.execute = AsyncMock(return_value=result)
+    event = _make_event()
+
+    # Act / Assert
+    with pytest.raises(EventConcurrentUpdateError) as error:
+        await _make_repo(session).bulk_create([event])
+    assert error.value.missing_ids == [event.id]
