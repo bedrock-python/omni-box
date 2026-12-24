@@ -157,6 +157,4 @@ class PostgresInboxRepository(
         data.update(
             {"message_id": db_event.message_id, "consumer_group": db_event.consumer_group, "source": db_event.source}
         )
-        return InboxEvent.model_validate(
-            data, context={"scheduled_at_skew_seconds": self._scheduled_at_skew_seconds, "payload_trusted": True}
-        )
+        return InboxEvent.model_validate(data, context=self._stored_event_context)

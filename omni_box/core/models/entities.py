@@ -14,6 +14,7 @@ from ..constants import (
     CAUSATION_ID_MAX_LENGTH,
     CONSUMER_GROUP_MAX_LENGTH,
     CORRELATION_ID_MAX_LENGTH,
+    DEFAULT_COMPLETED_AT_SKEW_SECONDS,
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_SCHEDULE_AT_MAX_FUTURE_SECONDS,
     DEFAULT_SCHEDULE_AT_SKEW_SECONDS,
@@ -150,25 +151,26 @@ class BaseEvent(BaseModel):
         return validate_headers(v, info)
 
     @model_validator(mode="after")
-    def _pydantic_validate_invariants(self) -> Self:
+    def _pydantic_validate_invariants(self, info: ValidationInfo) -> Self:
         """Internal Pydantic model validator hook."""
-        return self.validate_invariants()
+        context = info.context or {}
+        return self.validate_invariants(
+            completed_at_skew_seconds=context.get("completed_at_skew_seconds", DEFAULT_COMPLETED_AT_SKEW_SECONDS)
+        )
 
-    def validate_invariants(self) -> Self:
+    def validate_invariants(self, *, completed_at_skew_seconds: float = DEFAULT_COMPLETED_AT_SKEW_SECONDS) -> Self:
         """Enforce business invariants across all fields."""
-        self._validate_status_timing()
+        self._validate_status_timing(completed_at_skew_seconds)
         self._validate_attempts()
         self._validate_lock()
         return self
 
-    def _validate_status_timing(self) -> None:
+    def _validate_status_timing(self, skew_limit: float) -> None:
         """Validate status vs completed timing."""
         if self.status == EventStatus.COMPLETED:
             if self.completed_at is None:
                 raise ValueError("completed_at must be set when status is COMPLETED")
 
-            # Allow small clock skew (e.g. 1 second)
-            skew_limit = 1.0
             if (
                 self.completed_at < self.created_at
                 and (self.created_at - self.completed_at).total_seconds() > skew_limit
