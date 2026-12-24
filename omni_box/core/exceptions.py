@@ -29,6 +29,10 @@ class StorageIntegrityError(StorageError):
     """Data integrity constraint violation."""
 
 
+class StorageDataError(StorageError):
+    """The storage cannot hold a value of the event, a NUL character for example. A retry fails the same way."""
+
+
 class EventNotLockedError(OmniBoxError):
     """Raised when an operation requires a lock but the event is not locked."""
 

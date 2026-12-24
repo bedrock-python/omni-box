@@ -17,7 +17,7 @@ from omni_box.core.models.enums import EventStatus
 from omni_box.core.protocols import InboxEventRepository
 
 from ..orm import InboxEventDBBase, InboxEventPartitionedDBBase
-from .base import PostgresEventRepository
+from .base import PostgresEventRepository, _creation_error
 
 _InboxDBType = InboxEventDBBase | InboxEventPartitionedDBBase
 
@@ -82,7 +82,7 @@ class PostgresInboxRepository(
         except IntegrityError as e:
             raise StorageIntegrityError(f"Postgres: constraint violation: {e}") from e
         except SQLAlchemyError as e:
-            raise StorageError(f"Postgres: database error: {e}") from e
+            raise _creation_error(e) from e
 
     async def _fetch_existing_event(self, event: InboxEvent) -> _InboxDBType | None:
         dedup_cols = list(self._inbox_dedup_column_tuple())

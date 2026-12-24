@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from time import perf_counter
@@ -12,7 +13,7 @@ from uuid import UUID
 import structlog
 
 from ...core.constants import DEFAULT_PROCESS_TIMEOUT_SECONDS
-from ...core.exceptions import InboxPersistError
+from ...core.exceptions import InboxPersistError, StorageDataError
 from ...core.models.enums import EventStatus
 from ...core.protocols import (
     AckHandle,
@@ -224,7 +225,19 @@ class InboxConsumerRunner:
         process_timeout: float = DEFAULT_PROCESS_TIMEOUT_SECONDS,
         concurrency_limit: int | None = None,
         metrics: InboxMetrics | None = None,
+        on_invalid_message: Callable[[ConsumedMessage, Exception], Awaitable[None]] | None = None,
     ) -> None:
+        """Wire the runner; the broker connection opens in ``start()``.
+
+        Args:
+            on_invalid_message: Called with a message the inbox can never store
+                and the reason: the event does not validate (an empty payload),
+                or the storage refuses its data (``StorageDataError``). Keep the
+                message there, in a dead letter topic for example. Once the
+                callback returns, the message is committed; if it raises, the
+                message is rewound and comes back. Without it such a message
+                holds its partition and is retried until somebody skips it.
+        """
         self._consumer = consumer
         self._processor = InboxMessageProcessor(
             transaction_provider=transaction_provider,
@@ -238,6 +251,7 @@ class InboxConsumerRunner:
         self._commit_offset_policy = commit_offset_policy
         self._exactly_once_commit_on_failed = exactly_once_commit_on_failed
         self._metrics = metrics or NoOpInboxMetrics()
+        self._on_invalid_message = on_invalid_message
         self._semaphore = asyncio.Semaphore(concurrency_limit) if concurrency_limit else None
         self._running = False
         self._lifecycle_lock = asyncio.Lock()
@@ -333,10 +347,20 @@ class InboxConsumerRunner:
             await self._commit_with_metrics(ack_handle)
             committed = True
 
-        event = self._processor.create_event(message)
+        try:
+            event = self._processor.create_event(message)
+        except ValueError as e:  # pydantic's ValidationError is one
+            if self._on_invalid_message is None:
+                raise
+            return await self._handle_invalid_message(self._on_invalid_message, message, e, ack_handle, committed)
+
         stored, handler_result, handler_error, started_at = await self._processor.process_in_transaction(event)
 
         if stored is None:
+            if isinstance(handler_error, StorageDataError) and self._on_invalid_message is not None:
+                return await self._handle_invalid_message(
+                    self._on_invalid_message, message, handler_error, ack_handle, committed
+                )
             raise InboxPersistError(message_id=message.message_id, cause=handler_error)
 
         if stored.status == EventStatus.COMPLETED:
@@ -358,6 +382,24 @@ class InboxConsumerRunner:
             committed=committed,
             processed=handler_result.processed if handler_result else False,
             duplicate=False,
+        )
+
+    async def _handle_invalid_message(
+        self,
+        on_invalid_message: Callable[[ConsumedMessage, Exception], Awaitable[None]],
+        message: ConsumedMessage,
+        error: Exception,
+        ack_handle: AckHandle,
+        committed: bool,
+    ) -> InboxConsumeResult:
+        """Give a message that can never be stored to the application, then acknowledge it."""
+        logger.warning("Inbox message can never be stored", message_id=message.message_id, error=str(error))
+        await on_invalid_message(message, error)
+        self._metrics.inc_failed(event_type=message.event_type)
+        if not committed:
+            await self._commit_with_metrics(ack_handle)
+        return InboxConsumeResult(
+            message_id=message.message_id, event_id=None, committed=True, processed=False, duplicate=False
         )
 
     async def _handle_duplicate(

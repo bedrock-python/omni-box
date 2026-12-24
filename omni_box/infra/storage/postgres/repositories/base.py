@@ -13,7 +13,7 @@ import sqlalchemy as sa
 import structlog
 from sqlalchemy import bindparam, case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY, insert
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -26,6 +26,7 @@ from omni_box.core.constants import (
 )
 from omni_box.core.exceptions import (
     EventConcurrentUpdateError,
+    StorageDataError,
     StorageError,
     StorageIntegrityError,
 )
@@ -60,6 +61,13 @@ def _as_list(value: list[str] | tuple[str, ...] | None) -> list[str] | None:
         return None
     lst = list(value)
     return lst if lst else None
+
+
+def _creation_error(error: SQLAlchemyError) -> StorageError:
+    """Tell a value PostgreSQL cannot store (SQLSTATE class 22) from a failure a retry may get past."""
+    message = f"Postgres: database error: {error}"
+    sqlstate = str(getattr(error.orig, "sqlstate", None) or "") if isinstance(error, DBAPIError) else ""
+    return StorageDataError(message) if sqlstate.startswith("22") else StorageError(message)
 
 
 class PostgresEventRepository[T: BaseEvent, M: EventMixin](
@@ -166,7 +174,7 @@ class PostgresEventRepository[T: BaseEvent, M: EventMixin](
         except IntegrityError as e:
             raise StorageIntegrityError(f"Postgres: constraint violation: {e}") from e
         except SQLAlchemyError as e:
-            raise StorageError(f"Postgres: database error: {e}") from e
+            raise _creation_error(e) from e
 
     async def bulk_create(self, events: list[T]) -> list[T]:
         if not events:
