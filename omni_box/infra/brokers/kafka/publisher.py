@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-import orjson
+import meteorjson as orjson
 import structlog
 from aiokafka import AIOKafkaProducer
 from aiokafka.errors import (

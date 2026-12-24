@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import meteorjson as orjson
 
 from ..constants import (
     DEFAULT_HEADER_KEY_MAX_LENGTH,

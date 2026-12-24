@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | Package | `omni-box` on PyPI, import root `omni_box` |
-| Requires | Python 3.12+ (PEP 695 generics). Core depends on `pydantic` 2, `orjson`, `structlog` only |
+| Requires | Python 3.12+ (PEP 695 generics). Core depends on `pydantic` 2, `meteorjson` (a patched drop-in fork of `orjson`), `structlog` only |
 | Install | `pip install omni-box` · extras: `postgres`, `kafka`, `metrics`, `opentelemetry`, `settings`, `dishka` |
 | Async | Everything. There is no sync API and no sync mirror module |
 | Storage | PostgreSQL via SQLAlchemy 2 + asyncpg (`postgres` extra), tested on 17; anything else by implementing the repository protocols |
@@ -488,7 +488,7 @@ base of the two protocols, not a third implementation. `EventBatchProcessor` set
    only, at most 255 characters. An underscore or a space raises `ValueError` at fetch time,
    not at construction. `worker-1` is fine, `worker_1` is not.
 7. **`payload` must be a non-empty JSON object** of at most 1 000 000 bytes, with no `NaN`
-   and no `Infinity`. `payload={}` raises. Everything is normalised through `orjson`, so what
+   and no `Infinity`. `payload={}` raises. Everything is normalised through `meteorjson`, so what
    you read back is what will go on the wire.
 8. **Entities are frozen.** Every `OmniBoxDomainService` method returns a *new* event; none
    of them touch the database. They are for services that keep events in memory. The

@@ -4,7 +4,7 @@
 
 - What this repository is: `omni-box`, a Python library for the Transactional Outbox and Transactional Inbox patterns in async services, published on PyPI.
 - Who uses it: async Python services that store events in the same database transaction as their state and publish them later (outbox), or that store broker messages with deduplication before handling them (inbox). The adapters cover PostgreSQL and Kafka.
-- Language, version and main frameworks: Python 3.12 and newer (PEP 695 generics), asyncio only. Runtime dependencies are `pydantic` 2, `orjson` and `structlog`. Optional extras: `postgres` (SQLAlchemy 2 + asyncpg), `kafka` (aiokafka) and `metrics` (prometheus-client), in `omni_box/infra/`; `opentelemetry` (`OpenTelemetryStep`); `settings` (pydantic-settings) and `dishka`, in `omni_box/contrib/`.
+- Language, version and main frameworks: Python 3.12 and newer (PEP 695 generics), asyncio only. Runtime dependencies are `pydantic` 2, `meteorjson` (a patched drop-in fork of `orjson`) and `structlog`. Optional extras: `postgres` (SQLAlchemy 2 + asyncpg), `kafka` (aiokafka) and `metrics` (prometheus-client), in `omni_box/infra/`; `opentelemetry` (`OpenTelemetryStep`); `settings` (pydantic-settings) and `dishka`, in `omni_box/contrib/`.
 - Where the documentation lives: https://bedrock-python.github.io/omni-box/, built with Zensical from `docs/` (`zensical.toml`). `docs/agents.md` is the one-page reference for coding assistants.
 
 ## Commands
