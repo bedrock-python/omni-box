@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta
 from typing import Any, Unpack
@@ -887,6 +888,27 @@ class PostgresEventRepository[T: BaseEvent, M: EventMixin](
         if not self._WORKER_ID_PATTERN.match(s):
             raise ValueError(f"Invalid worker_id format: {worker_id!r}")
         return s
+
+    @property
+    def _stored_event_context(self) -> dict[str, Any]:
+        """Validation context for a row that is already in the table.
+
+        The limits on headers and on how far ahead an event may be scheduled are
+        checked when the event is created, with the caller's own settings. Checked
+        again here with the defaults, they would make a stored row unreadable, and
+        one unreadable row fails every fetch that meets it. ``completed_at`` comes
+        from the database clock and ``created_at`` from the application's, so the
+        two are not compared either.
+        """
+        return {
+            "scheduled_at_skew_seconds": self._scheduled_at_skew_seconds,
+            "scheduled_at_max_future_seconds": math.inf,
+            "completed_at_skew_seconds": math.inf,
+            "payload_trusted": True,
+            "headers_max_count": math.inf,
+            "header_key_max_length": math.inf,
+            "header_value_max_length": math.inf,
+        }
 
     def _to_entity(self, db_event: M) -> T:
         raise NotImplementedError

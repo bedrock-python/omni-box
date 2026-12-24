@@ -46,6 +46,4 @@ class PostgresOutboxRepository(
                 "partition_key": db_event.partition_key,
             }
         )
-        return OutboxEvent.model_validate(
-            data, context={"scheduled_at_skew_seconds": self._scheduled_at_skew_seconds, "payload_trusted": True}
-        )
+        return OutboxEvent.model_validate(data, context=self._stored_event_context)
