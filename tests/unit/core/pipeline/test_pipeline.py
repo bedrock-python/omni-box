@@ -219,4 +219,6 @@ async def test__process_batch__step_signals_stop__remaining_events_skipped_and_e
 
     # Assert: stop after first event; batch_end still called
     assert step.execute_events == events[:1]
+    assert context.untouched_ids == {event.id for event in events}
+    assert context.skipped_ids == set()
     assert step.batch_end_count == 1

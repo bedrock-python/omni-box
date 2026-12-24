@@ -101,15 +101,17 @@ LIMIT 50;
 
 ## 4. Circuit breaker tripped
 
-`CircuitBreakerStep` opens after `failure_threshold` consecutive failures and stays open for `recovery_timeout_seconds`. While open the pipeline returns `StepResult.stop()` for every event in the current batch.
+`CircuitBreakerStep` opens after `failure_threshold` consecutive failures and stays open for `recovery_timeout_seconds`. While open it stops the batch: the handler is not called, the events come back in `BatchProcessingResult.remaining_event_ids`, and their locks are released, so they stay `pending` for the next cycle or another worker.
+
+After `recovery_timeout_seconds` the next event is let through. If it succeeds the breaker resets, if it fails the breaker opens again for another `recovery_timeout_seconds`.
 
 **Important caveats** (see the docstring of `CircuitBreakerStep`):
 
-- State is held **in-process**. It does not survive a restart.
+- State is held **in-process**, in the step object. It does not survive a restart, and a processor built anew for every batch needs the same `CircuitBreakerStep` passed to it each time.
 - State is **not shared between workers / replicas**. Each replica trips independently.
 - For multi-worker deployments add an external coordination layer (e.g. Redis-backed counters) on top of this step.
 
-A consecutive success resets the breaker.
+A success before the threshold is reached resets the count.
 
 ## 5. Inbox commit anomalies
 

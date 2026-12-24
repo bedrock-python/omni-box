@@ -71,7 +71,9 @@ Fluent builder. Picks `DistributedLockingFetchStrategy` + `BulkCommitStrategy` a
 - `BatchProcessingResult` carries `processed_event_ids`, `failed_counted`, `failed_noncounted`, `remaining_event_ids`, `commit_failed`.
 - `shutdown_requested_func` is polled before the fetch and before every event. Once it returns `True` the
   batch stops: what was already processed is committed, and the events left untouched come back in
-  `remaining_event_ids`. Asked before the fetch, it locks nothing at all.
+  `remaining_event_ids`, still locked. Asked before the fetch, it locks nothing at all.
+- A step that returns `StepResult.stop()` ends the batch as well. The events left untouched are in
+  `remaining_event_ids`, and their locks are released in the same transaction.
 
 ### Built-in steps (`omni_box.core.pipeline.steps`)
 
@@ -82,7 +84,7 @@ Fluent builder. Picks `DistributedLockingFetchStrategy` + `BulkCommitStrategy` a
 | `SiblingDeduplicationStep` | Skips an `InboxEvent` if a sibling row with the same `(message_id, consumer_group)` is already `completed`. | Calls `InboxEventRepository.has_completed_sibling_for_inbox_key`. A no-op on a non-partitioned table — see [storage adapters](storage_adapters.md#inboxeventrepository). |
 | `MetricsStep` | Pushes batch lifecycle counters into an `InboxMetrics` / `OutboxMetrics` sink. | |
 | `OpenTelemetryStep(service_name=...)` | Creates spans for each batch/event. | Requires `opentelemetry` extra. |
-| `CircuitBreakerStep(failure_threshold, recovery_timeout_seconds)` | Stops batch processing after consecutive failures. | **State is process-local; not distributed.** Add Redis-backed coordination if you need cross-replica behaviour. |
+| `CircuitBreakerStep(failure_threshold, recovery_timeout_seconds)` | Stops batch processing after consecutive failures, until the recovery timeout has passed. | **State is process-local; not distributed.** Add Redis-backed coordination if you need cross-replica behaviour. |
 | `DLQStep(dlq_storage)` | Routes failed events to a `DLQStorage[T]` after exhausting retries. | **Best-effort, non-transactional.** Transient (`count_as_attempt=False`) failures are **never** routed to DLQ. |
 
 ### Strategies (`omni_box.core.pipeline.strategies`)

@@ -37,6 +37,8 @@ class ProcessingContext[T: BaseEvent]:
     """Transient failures that trigger a retry but do not increment the counter."""
     skipped_ids: set[UUID] = field(default_factory=set)
     """Set of event IDs that were filtered out or skipped by any step."""
+    untouched_ids: set[UUID] = field(default_factory=set)
+    """Events left without an outcome because a step stopped the batch; their locks are released."""
     statuses: dict[UUID, str] = field(default_factory=dict)
     """Semantic status of event processing result (e.g. 'completed', 'stale', 'failed')."""
 

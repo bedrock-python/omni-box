@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
+from omni_box.core.exceptions import EventConcurrentUpdateError, StorageError
 from omni_box.core.models.entities import OutboxEvent
 from omni_box.core.pipeline.context import ProcessingContext
 from omni_box.core.pipeline.pipeline import ProcessingPipeline
@@ -269,6 +271,118 @@ async def test__processor__shutdown_never_requested__processes_whole_batch() -> 
     # Assert
     assert [e.id for e in step.seen] == [e.id for e in events]
     assert result.remaining_event_ids == set()
+
+
+class _StopAfterFirstStep(BaseProcessingStep[OutboxEvent]):
+    """Completes the first event and stops the batch on the second."""
+
+    def __init__(self) -> None:
+        self._seen = 0
+
+    async def execute(self, event: OutboxEvent, context: ProcessingContext[OutboxEvent]) -> StepResult:
+        self._seen += 1
+        if self._seen > 1:
+            return StepResult.stop()
+        context.mark_completed(event.id)
+        return StepResult.next()
+
+
+class _BulkRepo:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.released: list[tuple[set[UUID], str]] = []
+        self._error = error
+
+    async def bulk_mark_completed(self, event_ids: list[UUID], worker_id: str) -> int:
+        return len(event_ids)
+
+    async def bulk_create(self, events: list[OutboxEvent]) -> list[OutboxEvent]:
+        return events
+
+    async def bulk_mark_failed(self, failures: list[Any], worker_id: str, count_as_attempt: bool = True) -> int:
+        return len(failures)
+
+    async def bulk_release_locks(self, event_ids: list[UUID], worker_id: str) -> int:
+        self.released.append((set(event_ids), worker_id))
+        if self._error is not None:
+            raise self._error
+        return len(event_ids)
+
+
+class _LockingRepo:
+    def __init__(self) -> None:
+        self.released: list[tuple[UUID, str]] = []
+
+    async def fetch_and_lock_pending(
+        self, limit: int, worker_id: str, ttl: int | None = None, **filters: Any
+    ) -> list[OutboxEvent]:
+        return []
+
+    async def refresh_lock(self, event_id: UUID, worker_id: str) -> bool:
+        return True
+
+    async def release_lock(self, event_id: UUID, worker_id: str) -> bool:
+        self.released.append((event_id, worker_id))
+        return True
+
+    async def force_unlock(self, event_id: UUID, reason: str) -> bool:
+        return True
+
+
+async def _run_stopped_batch(
+    repo: Any, events: list[OutboxEvent], *, commit_succeeds: bool = True
+) -> BatchProcessingResult[OutboxEvent]:
+    processor: EventBatchProcessor[OutboxEvent] = EventBatchProcessor(
+        repo,
+        ProcessingPipeline[OutboxEvent]([_StopAfterFirstStep()]),
+        _FetchFake(events=events),
+        _CommitFake(ok=commit_succeeds),  # type: ignore[arg-type]
+    )
+    return await processor.process_batch(worker_id="w-1", batch_size=10)
+
+
+@pytest.mark.parametrize(
+    "error", [None, EventConcurrentUpdateError(expected=2, actual=1)], ids=["all-held", "one-taken-over"]
+)
+async def test__processor__step_stops_batch__reports_untouched_and_releases_their_locks(
+    error: Exception | None,
+) -> None:
+    # Arrange
+    repo = _BulkRepo(error)
+    events = [create_fake_event(id=uuid4()) for _ in range(3)]
+
+    # Act
+    result = await _run_stopped_batch(repo, events)
+
+    # Assert
+    assert result.processed_event_ids == [events[0].id]
+    assert result.remaining_event_ids == {events[1].id, events[2].id}
+    assert repo.released == [({events[1].id, events[2].id}, "w-1")]
+
+
+async def test__processor__step_stops_batch_without_bulk_support__releases_locks_one_by_one() -> None:
+    # Arrange
+    repo = _LockingRepo()
+    events = [create_fake_event(id=uuid4()) for _ in range(3)]
+
+    # Act
+    await _run_stopped_batch(repo, events)
+
+    # Assert
+    assert sorted(repo.released) == sorted([(events[1].id, "w-1"), (events[2].id, "w-1")])
+
+
+async def test__processor__step_stops_batch_and_commit_fails__reports_it_and_sends_no_more_statements() -> None:
+    # Arrange: what PostgreSQL answers in a transaction that a failed commit has aborted
+    repo = _BulkRepo(StorageError("current transaction is aborted"))
+    events = [create_fake_event(id=uuid4()) for _ in range(3)]
+
+    # Act
+    result = await _run_stopped_batch(repo, events, commit_succeeds=False)
+
+    # Assert
+    assert result.commit_failed is True
+    assert result.remaining_event_ids == {events[1].id, events[2].id}
+    assert repo.released == []
 
 
 class _OutboxMetricsFake:
