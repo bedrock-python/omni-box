@@ -206,6 +206,12 @@ class InboxMessageProcessor:
         )
 
 
+def _cancel_requests() -> int:
+    """How many times the current task was cancelled, less the ones ``asyncio.timeout`` took back."""
+    task = asyncio.current_task()
+    return task.cancelling() if task is not None else 0
+
+
 class InboxConsumerRunner:
     """High-level service for consuming broker messages into the Transactional Inbox."""
 
@@ -269,18 +275,25 @@ class InboxConsumerRunner:
         back on the next read, so a handler that keeps failing holds its partition
         rather than being read past. The loop backs off exponentially, from 0.1 s
         to 5 s, for as long as messages are not committed.
+
+        Cancelling the task stops the loop, also when the cancelled transaction
+        fails to roll back and its error takes the place of the cancellation.
         """
         if not self._running:
             raise RuntimeError("Runner is not started.")
         backoff = self._run_forever_min_backoff
+        cancels_before = _cancel_requests()
         while self._running:
+            result: InboxConsumeResult | None = None
             try:
                 result = await self.process_one()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("InboxConsumerRunner.process_one failed; backing off")
-            else:
+            if _cancel_requests() > cancels_before:
+                raise asyncio.CancelledError
+            if result is not None:
                 if result.committed:
                     backoff = self._run_forever_min_backoff
                     continue
