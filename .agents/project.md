@@ -14,7 +14,7 @@
 | Install dependencies | `make install` (`uv sync --all-extras --group dev`), the same set CI installs and CONTRIBUTING.md gives. |
 | Format | `make fmt`: `uv run ruff format .`, then `uv run ruff check --fix .` |
 | Lint and type-check | `make check`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy omni_box`. CI runs the same three. |
-| Test | `make test-unit` (`uv run pytest -m unit`). `make test` adds coverage with `--cov-fail-under=90` and still runs only the unit tests. `make test-integration` (`uv run pytest -m integration`) needs Docker. CI runs `uv run pytest -m unit --cov=omni_box --cov-report=xml --cov-fail-under=90` on Python 3.12, 3.13 and 3.14, and `uv run pytest -m integration` in a separate job. |
+| Test | `make test-unit` (`uv run pytest -m unit`). `make test` adds coverage with `--cov-fail-under=90` and still runs only the unit tests. `make test-integration` (`uv run pytest -m integration`) needs Docker. CI runs `uv run pytest -m unit --cov=omni_box --cov-report=xml --cov-fail-under=90` on Python 3.12, 3.13, 3.14 and 3.15, and `uv run pytest -m integration` in a separate job. |
 | Run locally | A library: nothing to run. The docs: `make docs-serve`. |
 | Stop the local run | Ctrl+C in the terminal of `make docs-serve`. |
 
