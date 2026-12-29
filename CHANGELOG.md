@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.4.0...omni-box-v0.5.0) (2026-12-29)
+
+
+### Features
+
+* support Python 3.15 ([#105](https://github.com/bedrock-python/omni-box/issues/105)) ([5509427](https://github.com/bedrock-python/omni-box/commit/5509427a61ae0edf6509518cb8d5a1a1ffd8567e))
+
 ## [0.4.0](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.3.2...omni-box-v0.4.0) (2026-12-24)
 
 
