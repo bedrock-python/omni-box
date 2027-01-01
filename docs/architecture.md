@@ -53,8 +53,9 @@ Concrete adapters.
 - Storage: `omni_box.infra.storage.postgres`
   - Abstract ORM bases: `OutboxEventDBBase`, `InboxEventDBBase`, `OutboxEventPartitionedDBBase`, `InboxEventPartitionedDBBase`, plus mixins (`EventMixin`, `OutboxColumnsMixin`, `InboxColumnsMixin`).
   - Repositories: `PostgresOutboxRepository`, `PostgresInboxRepository`, `PostgresEventRepository`.
-- Brokers: `omni_box.infra.brokers.kafka`
+- Brokers: `omni_box.infra.brokers.kafka`, `omni_box.infra.brokers.webhook`
   - `KafkaEventPublisher`, `KafkaEventConsumer` built directly on top of `aiokafka` (no extra kits).
+  - `WebhookEventPublisher` built on `httpx`.
 - Metrics: `omni_box.infra.metrics` — Prometheus adapters for `InboxMetrics` / `OutboxMetrics`.
 
 ## Three Levels of API

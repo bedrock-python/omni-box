@@ -8,7 +8,7 @@
 |---|---|
 | Package | `omni-box` on PyPI, import root `omni_box` |
 | Requires | Python 3.12+ (PEP 695 generics). Core depends on `pydantic` 2, `meteorjson` (a patched drop-in fork of `orjson`), `structlog` only |
-| Install | `pip install omni-box` · extras: `postgres`, `kafka`, `metrics`, `opentelemetry`, `settings`, `dishka` |
+| Install | `pip install omni-box` · extras: `postgres`, `kafka`, `webhook`, `metrics`, `opentelemetry`, `settings`, `dishka` |
 | Async | Everything. There is no sync API and no sync mirror module |
 | Storage | PostgreSQL via SQLAlchemy 2 + asyncpg (`postgres` extra), tested on 17; anything else by implementing the repository protocols |
 | Source | <https://github.com/bedrock-python/omni-box> |
@@ -39,8 +39,8 @@ the outcome back. The **inbox**: a row keyed by `(message_id, consumer_group)` t
 redelivered message collides with, a consumer runner that lands one message per
 transaction with configurable commit semantics, and a batch processor for rows already
 landed. Around both: a composable pipeline (metrics, OpenTelemetry, DLQ, circuit breaker,
-sibling deduplication), a PostgreSQL repository that speaks `FOR UPDATE SKIP LOCKED`, and
-an `aiokafka` adapter.
+sibling deduplication), a PostgreSQL repository that speaks `FOR UPDATE SKIP LOCKED`, an
+`aiokafka` adapter, and a webhook publisher.
 
 **It does not** own a transaction. There is no Unit of Work, no session factory, no
 `commit()` anywhere in the library except the broker offset commit — the transactional
@@ -440,6 +440,19 @@ there is a handle, and is not rewound. Without a
 `message_id_getter` the message id is the `message_id` or `event_id` header, falling back
 to `"{topic}:{partition}:{offset}"`.
 
+### Webhooks (`omni_box.infra.brokers.webhook`, extra `webhook`)
+
+`WebhookEventPublisher(client, endpoint_for, converter, *, timeout=10.0)` — an `EventPublisher` that
+sends one signed POST per event (Standard Webhooks headers; `webhook-id` is the event id, the same on
+every retry). You own the `httpx.AsyncClient`. `endpoint_for` is
+`async (OutboxEvent) -> WebhookEndpoint(url, secret)`, the secret being base64 with an optional
+`whsec_` prefix. Write one outbox row per endpoint, with the endpoint's id as `topic`. Every failure
+(no connection, no answer within `timeout`, a status outside 2xx) is `WebhookDeliveryError` and
+**spends an attempt**; it is never a `TransientError`, so one dead endpoint does not defer the batch.
+Keep `timeout` below `publish_timeout`, and `batch_size` small: the batch is sent in sequence inside
+one transaction. Redirects are not followed, `event.headers` are not sent, and URLs are not checked
+against internal addresses.
+
 Converters (`omni_box.core.converters`): `RawEventConverter` (the payload as-is),
 `SchemaVersionedConverter` (`schema_version` + `payload`), `EnvelopeEventConverter(
 default_schema_version="1.0.0")` (adds `event_type`, aggregate identity, timestamp,
@@ -688,6 +701,7 @@ Everything derives from `OmniBoxError`.
 | `InvalidEventStateError` | a transition from a status that does not allow it — carries `current_status` and `expected_statuses` |
 | `EventConcurrentUpdateError` | an update touched fewer rows than expected: another worker got there first, or the row is gone. Carries `expected`, `actual`, `missing_ids` |
 | `TransientError` | the failure is the environment's, not the event's. Raised by a publisher or a handler; recorded without spending an attempt and retried next cycle |
+| `WebhookDeliveryError` (`omni_box.infra.brokers.webhook`) | the endpoint did not accept the event; counts as an attempt |
 | `UnsupportedCapabilityError` | a maintenance call on a repository without `SupportsRetentionPolicies` |
 | `InboxPersistError` | the per-message inbox transaction rolled back; the offset was deliberately not committed. The underlying failure is on `.cause` |
 
