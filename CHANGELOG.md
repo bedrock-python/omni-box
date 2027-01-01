@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.5.0...omni-box-v0.6.0) (2027-01-01)
+
+
+### Features
+
+* deliver outbox events as signed webhooks ([#108](https://github.com/bedrock-python/omni-box/issues/108)) ([50ce8c4](https://github.com/bedrock-python/omni-box/commit/50ce8c4df1841555d706276db033a27f1c6882e7))
+
 ## [0.5.0](https://github.com/bedrock-python/omni-box/compare/omni-box-v0.4.0...omni-box-v0.5.0) (2026-12-29)
 
 
