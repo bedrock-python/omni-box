@@ -10,7 +10,7 @@ uv add omni-box
 pip install omni-box
 ```
 
-Optional extras (see [the extras table](index.md#optional-extras) for the full list): `postgres`, `kafka`, `metrics`, `opentelemetry`, `settings`, `dishka`.
+Optional extras (see [the extras table](index.md#optional-extras) for the full list): `postgres`, `kafka`, `webhook`, `metrics`, `opentelemetry`, `settings`, `dishka`.
 
 ## Basic concepts
 
@@ -105,6 +105,70 @@ events one per cycle in the order they were written, and a failed event holds ba
 behind it until it goes out. A delayed event (`scheduled_at` in the future) does not, and a
 `failed` one is skipped. The fetch needs the index `idx_outbox_events_pending_key_order`;
 see [Migrations](migrations.md).
+
+### Sending webhooks
+
+`WebhookEventPublisher` (extra `webhook`) takes the place of `KafkaEventPublisher` and delivers each
+event with an HTTP POST, signed the way [Standard Webhooks](https://www.standardwebhooks.com/)
+describes, so a receiver can verify it with any of that project's libraries.
+
+Write one outbox row per endpoint, in the transaction that changes your data. Then each endpoint has
+its own attempts, and a retry goes only to the one that failed. Put the endpoint's id in `topic`:
+
+```python
+for endpoint in await subscribed_endpoints(session, "order.paid"):
+    await outbox.create(
+        domain.create_outbox_event(
+            aggregate_type="order",
+            aggregate_id=order.id,
+            event_type="order.paid",
+            topic=str(endpoint.id),
+            partition_key=str(order.id),
+            payload={"order_id": str(order.id)},
+        )
+    )
+```
+
+The publisher asks `endpoint_for` for the address and the secret at the time of sending, so neither
+is stored in the outbox, and a retry uses the current ones:
+
+```python
+import httpx
+
+from omni_box.infra.brokers.webhook import WebhookEndpoint, WebhookEventPublisher
+
+
+async def endpoint_for(event: OutboxEvent) -> WebhookEndpoint:
+    endpoint = await endpoints.get(event.topic)
+    return WebhookEndpoint(url=endpoint.url, secret=endpoint.secret)  # "whsec_" + base64
+
+
+async with httpx.AsyncClient() as client:
+    broker = WebhookEventPublisher(client, endpoint_for, EnvelopeEventConverter())
+    # ... the same loop as above, with this broker
+```
+
+**Failures count.** No connection, no answer within `timeout` (10 s), or a status outside 2xx raises
+`WebhookDeliveryError` and spends an attempt, unlike a silent Kafka broker: one receiver being down
+says nothing about the others, and the batch goes on. Choose `max_attempts` and the backoff on
+`OutboxPublisher` to cover the outage you are willing to ride out. Keep `timeout` below
+`publish_timeout`, which does end the batch.
+
+**Keep batches small.** A batch is sent one event after another inside one database transaction, so
+slow endpoints can hold it for up to `batch_size * timeout`. Prefer a `batch_size` of 10 or so and
+several relay workers; they skip each other's rows.
+
+**Order.** The relay keeps the order of each `(topic, partition_key)` and holds later events back while
+an earlier one is being retried. With the rows above, that is per order and endpoint. Use a unique
+`partition_key`, such as `str(uuid4())`, when order does not matter.
+
+**What the receiver sees.** `webhook-id` is the event's id and stays the same on every retry. Delivery
+is at least once, so the receiver has to deduplicate on it. `event.headers` are not sent.
+
+**Addresses from your users.** The publisher posts to whatever `endpoint_for` returns, and does not
+follow redirects. If customers enter the URLs, keep the worker away from your internal network, with
+an egress proxy for example: a check of the host name when the URL is saved does not stop it from
+resolving to an internal address later.
 
 ## Transactional Inbox
 

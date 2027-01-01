@@ -214,6 +214,14 @@ All inherit from `OmniBoxError`.
 
 Neither adapter depends on any external "kit" package; only `aiokafka` is required.
 
+### Webhooks (extra: `webhook`)
+
+`omni_box.infra.brokers.webhook`; guide: [Sending webhooks](user_guide.md#sending-webhooks).
+
+- `WebhookEventPublisher(client, endpoint_for, converter, *, timeout=10.0)` — delivers an event with one POST through an `httpx.AsyncClient` the caller owns, with the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers of Standard Webhooks. `endpoint_for` is `async (OutboxEvent) -> WebhookEndpoint`. `timeout` bounds the whole delivery. Redirects are not followed and `event.headers` are not sent.
+- `WebhookEndpoint(url, secret)` — the secret is base64, with or without the `whsec_` prefix.
+- `WebhookDeliveryError` — no connection, no answer in time, or a status outside 2xx. It counts as an attempt.
+
 ### Prometheus (extra: `metrics`)
 
 `omni_box.infra.metrics` provides `PrometheusInboxMetrics(prefix=None)` and `PrometheusOutboxMetrics(prefix=None)` — implementations of `InboxMetrics` and `OutboxMetrics`. `ProcessingMetrics` is the shared base of those two protocols and has no implementation of its own. Wire them into the factories or pass to `MetricsStep` directly.
